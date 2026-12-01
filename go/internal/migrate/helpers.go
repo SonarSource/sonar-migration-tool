@@ -182,7 +182,7 @@ func (h recordHeader) matches(scope extractScope) bool {
 // per-loader behaviour.
 func scopedExtractItems(e *Executor, extractKey string, scope extractScope) func(yield func(structure.ExtractItem, recordHeader) bool) {
 	return func(yield func(structure.ExtractItem, recordHeader) bool) {
-		for item := range projectExtractItems(e, extractKey, scope) {
+		for item := range projectExtractItems(e, extractKey, scope, false) {
 			var hdr recordHeader
 			if err := json.Unmarshal(item.Data, &hdr); err != nil {
 				continue
@@ -200,12 +200,15 @@ func scopedExtractItems(e *Executor, extractKey string, scope extractScope) func
 // projectExtractItems streams the records of extractKey on scope's server
 // that may belong to scope's project, for the caller to filter further. With
 // an ExtractIndex only that project's chunk files are read (#690); without
-// one, every record of the server is.
-func projectExtractItems(e *Executor, extractKey string, scope extractScope) func(yield func(structure.ExtractItem) bool) {
+// one, every record of the server is. branchlessMatches says whether the
+// caller's matcher treats a record with no branch as belonging to every
+// branch (hotspotHeader) or to none of them (recordHeader).
+func projectExtractItems(e *Executor, extractKey string, scope extractScope, branchlessMatches bool) func(yield func(structure.ExtractItem) bool) {
 	if e.ExtractIndex == nil {
 		return serverExtractItems(e, extractKey, scope.ServerURL)
 	}
-	return e.ExtractIndex.ProjectItems(extractKey, scope.ServerURL, scope.ProjectKey)
+	return e.ExtractIndex.ProjectItems(extractKey, scope.ServerURL, scope.ProjectKey,
+		structure.BranchFilter{Branch: scope.Branch, BranchlessMatches: branchlessMatches})
 }
 
 // serverExtractItems streams the records of extractKey belonging to one
@@ -267,7 +270,7 @@ func (h hotspotHeader) matches(scope extractScope) bool {
 // scopedHotspotItems is scopedExtractItems for getProjectHotspotsFull.
 func scopedHotspotItems(e *Executor, scope extractScope) func(yield func(structure.ExtractItem, hotspotHeader) bool) {
 	return func(yield func(structure.ExtractItem, hotspotHeader) bool) {
-		for item := range projectExtractItems(e, "getProjectHotspotsFull", scope) {
+		for item := range projectExtractItems(e, "getProjectHotspotsFull", scope, true) {
 			var hdr hotspotHeader
 			if err := json.Unmarshal(item.Data, &hdr); err != nil {
 				continue

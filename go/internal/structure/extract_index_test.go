@@ -134,7 +134,8 @@ func (g *layoutGen) keySubset() []string {
 
 // record returns one JSONL line for a record of the task. The spellings
 // cover every field recordProjectKey and projectSpellings look at, records
-// whose spellings disagree, and a line that is not JSON at all.
+// whose spellings disagree, and a line that is not JSON at all. The branch
+// is drawn by branchValue.
 func (g *layoutGen) record(id string) string {
 	p := g.key()
 	var rec map[string]any
@@ -158,8 +159,62 @@ func (g *layoutGen) record(id string) string {
 		rec = map[string]any{"projectKey": p, "key": g.otherKey(p)}
 	}
 	rec["id"] = id
+	if b, ok := g.branchValue(); ok {
+		rec["branch"] = b
+	}
 	b, _ := json.Marshal(rec)
 	return string(b)
+}
+
+// layoutBranches are the branches records are drawn on; branchFilters also
+// asks for one no record carries.
+var layoutBranches = []string{"main", "dev"}
+
+// branchValue draws a record's branch: none, one of layoutBranches, empty,
+// null, or a value that is not a string at all, which must not change the
+// project the record is routed to.
+func (g *layoutGen) branchValue() (any, bool) {
+	switch g.r.IntN(8) {
+	case 0, 1:
+		return nil, false
+	case 2, 3, 4:
+		return layoutBranches[g.r.IntN(len(layoutBranches))], true
+	case 5:
+		return "", true
+	case 6:
+		return nil, true
+	default:
+		if g.r.IntN(2) == 0 {
+			return 5, true
+		}
+		return map[string]any{"name": "main"}, true
+	}
+}
+
+// branchFilters is every branch read assertIndexMatchesScan checks.
+func branchFilters() []BranchFilter {
+	filters := []BranchFilter{{}}
+	for _, b := range append(slices.Clone(layoutBranches), "no-such-branch") {
+		filters = append(filters, BranchFilter{Branch: b}, BranchFilter{Branch: b, BranchlessMatches: true})
+	}
+	return filters
+}
+
+// onBranch keeps the records f matches the way the migrate loaders do: the
+// branch must decode as a string, and a record without one matches a
+// concrete branch only when f.BranchlessMatches.
+func onBranch(records []string, f BranchFilter) []string {
+	var out []string
+	for _, r := range records {
+		var h struct{ Branch string }
+		if json.Unmarshal([]byte(r), &h) != nil {
+			continue
+		}
+		if f.Branch == "" || h.Branch == f.Branch || (f.BranchlessMatches && h.Branch == "") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (g *layoutGen) task(extractID, name string, hasDone bool) layoutTask {
@@ -260,10 +315,10 @@ func wantProjectItems(root string, mapping ExtractMapping, key, serverURL, proje
 
 // gotProjectItems collects ProjectItems, checking every record carries the
 // requested server URL.
-func gotProjectItems(t *testing.T, idx *ExtractIndex, key, serverURL, projectKey string) []string {
+func gotProjectItems(t *testing.T, idx *ExtractIndex, key, serverURL, projectKey string, branch BranchFilter) []string {
 	t.Helper()
 	var out []string
-	for it := range idx.ProjectItems(key, serverURL, projectKey) {
+	for it := range idx.ProjectItems(key, serverURL, projectKey, branch) {
 		if it.ServerURL != serverURL {
 			t.Errorf("ProjectItems(%s, %s, %s) yielded server %q", key, serverURL, projectKey, it.ServerURL)
 		}
@@ -273,22 +328,60 @@ func gotProjectItems(t *testing.T, idx *ExtractIndex, key, serverURL, projectKey
 }
 
 // assertIndexMatchesScan compares one shared index with the filtered scan for
-// every server, task and project of the layout.
+// every server, task, project and branch read of the layout.
 func assertIndexMatchesScan(t *testing.T, root string, mapping ExtractMapping, projects []string, layout string) {
 	t.Helper()
 	idx := NewExtractIndex(root, mapping)
 	for serverURL := range mapping {
 		for _, task := range indexTasks {
 			for _, p := range projects {
-				want := wantProjectItems(root, mapping, task, serverURL, p)
-				got := gotProjectItems(t, idx, task, serverURL, p)
-				if !slices.Equal(got, want) {
-					t.Fatalf("ProjectItems(%s, %s, %s) =\n  %v\nwant\n  %v\nmapping %v\nlayout:\n%s",
-						task, serverURL, p, got, want, mapping, layout)
+				read := projectRead{task: task, serverURL: serverURL, project: p,
+					all: wantProjectItems(root, mapping, task, serverURL, p)}
+				for _, f := range branchFilters() {
+					assertBranchReadMatchesScan(t, idx, read, f, layout)
 				}
 			}
 		}
 	}
+}
+
+// projectRead is one (task, server, project) read of a layout, with all, the
+// scan's records of the project.
+type projectRead struct {
+	task, serverURL, project string
+	all                      []string
+}
+
+// assertBranchReadMatchesScan checks one branch read against r.all. A branch
+// read may yield extra records of other branches, so it is compared on the
+// records the branch matches, and must yield nothing the scan does not.
+func assertBranchReadMatchesScan(t *testing.T, idx *ExtractIndex, r projectRead, f BranchFilter, layout string) {
+	t.Helper()
+	task, serverURL, p, all := r.task, r.serverURL, r.project, r.all
+	got := gotProjectItems(t, idx, task, serverURL, p, f)
+	if f.Branch == "" && !slices.Equal(got, all) {
+		t.Fatalf("ProjectItems(%s, %s, %s) =\n  %v\nwant\n  %v\nmapping %v\nlayout:\n%s",
+			task, serverURL, p, got, all, idx.mapping, layout)
+	}
+	if !isSubsequence(got, all) {
+		t.Fatalf("ProjectItems(%s, %s, %s, %+v) yielded records the scan does not, in order:\n  %v\nscan\n  %v\nlayout:\n%s",
+			task, serverURL, p, f, got, all, layout)
+	}
+	if want := onBranch(all, f); !slices.Equal(onBranch(got, f), want) {
+		t.Fatalf("ProjectItems(%s, %s, %s, %+v) on branch =\n  %v\nwant\n  %v\nmapping %v\nlayout:\n%s",
+			task, serverURL, p, f, onBranch(got, f), want, idx.mapping, layout)
+	}
+}
+
+// isSubsequence reports whether sub is seq with zero or more items removed.
+func isSubsequence(sub, seq []string) bool {
+	i := 0
+	for _, s := range seq {
+		if i < len(sub) && sub[i] == s {
+			i++
+		}
+	}
+	return i == len(sub)
 }
 
 // Hand-written layouts, one per case the index must agree with the scan on.
@@ -458,7 +551,7 @@ func TestExtractIndexReuseIsStableAndConcurrent(t *testing.T) {
 			for round := range 5 {
 				for q, expected := range want {
 					var got []string
-					for it := range idx.ProjectItems(q.task, streamTestURL, q.project) {
+					for it := range idx.ProjectItems(q.task, streamTestURL, q.project, BranchFilter{}) {
 						got = append(got, string(it.Data))
 					}
 					if !slices.Equal(got, expected) {
@@ -493,14 +586,14 @@ func TestExtractIndexStopsEarly(t *testing.T) {
 	idx := NewExtractIndex(root, mapping)
 
 	var seen []string
-	for it := range idx.ProjectItems(taskIssuesFull, streamTestURL, "a") {
+	for it := range idx.ProjectItems(taskIssuesFull, streamTestURL, "a", BranchFilter{}) {
 		seen = append(seen, string(it.Data))
 		break
 	}
 	if !slices.Equal(seen, []string{`{"projectKey":"a","n":1}`}) {
 		t.Fatalf("got %v, want exactly the first record", seen)
 	}
-	if got := gotProjectItems(t, idx, taskIssuesFull, streamTestURL, "a"); len(got) != 3 {
+	if got := gotProjectItems(t, idx, taskIssuesFull, streamTestURL, "a", BranchFilter{}); len(got) != 3 {
 		t.Errorf("after an early stop the index yielded %d records, want 3", len(got))
 	}
 }
@@ -524,7 +617,7 @@ func TestExtractIndexFallbacksMatchExtractItems(t *testing.T) {
 
 	for _, p := range []string{"p1", "p2", "p3", "", unknownProject} {
 		want := wantProjectItems(root, mapping, "getPortfolios", streamTestURL, p)
-		if got := gotProjectItems(t, idx, "getPortfolios", streamTestURL, p); !slices.Equal(got, want) {
+		if got := gotProjectItems(t, idx, "getPortfolios", streamTestURL, p, BranchFilter{}); !slices.Equal(got, want) {
 			t.Errorf("getPortfolios %q: got %v, want %v", p, got, want)
 		}
 	}
@@ -532,7 +625,7 @@ func TestExtractIndexFallbacksMatchExtractItems(t *testing.T) {
 	if len(want) != 2 {
 		t.Fatalf("fixture: the full scan yielded %v, want b from the older extract and a from the newer", want)
 	}
-	if got := gotProjectItems(t, idx, taskIssuesFull, streamTestURL, ""); !slices.Equal(got, want) {
+	if got := gotProjectItems(t, idx, taskIssuesFull, streamTestURL, "", BranchFilter{}); !slices.Equal(got, want) {
 		t.Errorf("empty project key: got %v, want %v", got, want)
 	}
 }
@@ -602,7 +695,7 @@ func BenchmarkProjectReads(b *testing.B) {
 			idx := NewExtractIndex(root, mapping)
 			n := 0
 			for _, k := range keys {
-				for range idx.ProjectItems(taskIssuesFull, streamTestURL, k) {
+				for range idx.ProjectItems(taskIssuesFull, streamTestURL, k, BranchFilter{}) {
 					n++
 				}
 			}
@@ -702,6 +795,74 @@ func TestExtractIndexPartlyDecodableRecord(t *testing.T) {
 	mapping, err := GetUniqueExtracts(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	assertIndexMatchesScan(t, root, mapping, []string{"a"}, "")
+}
+
+// TestExtractIndexBranchReadSkipsOtherBranchFiles pins #708: a per-branch read
+// opens only the chunk files that can hold that branch of the project, yet
+// still yields every record of the branch.
+func TestExtractIndexBranchReadSkipsOtherBranchFiles(t *testing.T) {
+	root := t.TempDir()
+	writeLayout(t, root, []layoutExtract{{
+		id: runA, url: streamTestURL, meta: map[string]any{"url": streamTestURL},
+		tasks: []layoutTask{{name: taskIssuesFull, output: true, chunks: [][]string{
+			{`{"projectKey":"a","branch":"main","n":1}`, `{"projectKey":"a","branch":"main","n":2}`},
+			{`{"projectKey":"a","branch":"dev","n":3}`},
+			{`{"projectKey":"a","n":4}`},
+			// Another project's branchless or dev record does not keep a
+			// file holding only main records of a.
+			{`{"projectKey":"a","branch":"main","n":5}`, `{"projectKey":"b","n":6}`, `{"projectKey":"b","branch":"dev","n":7}`},
+		}}},
+	}})
+	mapping, err := GetUniqueExtracts(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := NewExtractIndex(root, mapping)
+	tidx := idx.task(runA, taskIssuesFull)
+
+	for _, c := range []struct {
+		name   string
+		filter BranchFilter
+		files  int
+	}{
+		{"every branch", BranchFilter{}, 4},
+		{"dev", BranchFilter{Branch: "dev"}, 1},
+		{"dev, branchless matching", BranchFilter{Branch: "dev", BranchlessMatches: true}, 2},
+		{"main", BranchFilter{Branch: "main"}, 2},
+		{"unknown branch", BranchFilter{Branch: "no-such-branch"}, 0},
+		{"unknown branch, branchless matching", BranchFilter{Branch: "no-such-branch", BranchlessMatches: true}, 1},
+	} {
+		if got := tidx.filesFor("a", c.filter, false); len(got) != c.files {
+			t.Errorf("%s: want %d files, got %v", c.name, c.files, got)
+		}
+	}
+	assertIndexMatchesScan(t, root, mapping, []string{"a", "b"}, "")
+}
+
+// TestExtractIndexNonStringBranch pins that a record whose branch is not a
+// string still belongs to its project, as recordProjectKey has it, and that
+// no branch read skips its file.
+func TestExtractIndexNonStringBranch(t *testing.T) {
+	root := t.TempDir()
+	writeLayout(t, root, []layoutExtract{{
+		id: runA, url: streamTestURL, meta: map[string]any{"url": streamTestURL},
+		tasks: []layoutTask{{name: taskIssuesFull, output: true, chunks: [][]string{
+			{`{"projectKey":"a","branch":5}`},
+			{`{"projectKey":"a","branch":{"name":"main"}}`},
+		}}},
+	}})
+	mapping, err := GetUniqueExtracts(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := NewExtractIndex(root, mapping)
+	if keys := idx.taskKeys(runA, taskIssuesFull); !keys["a"] {
+		t.Fatalf("taskKeys = %v, want a", keys)
+	}
+	if got := gotProjectItems(t, idx, taskIssuesFull, streamTestURL, "a", BranchFilter{Branch: "dev"}); len(got) != 2 {
+		t.Fatalf("dev read: want both records' files kept, got %v", got)
 	}
 	assertIndexMatchesScan(t, root, mapping, []string{"a"}, "")
 }
