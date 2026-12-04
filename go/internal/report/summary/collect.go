@@ -1472,6 +1472,19 @@ type projectSyncCounts struct {
 	HotspotActionable int
 	HotspotSynced     int
 	HotspotAckDemoted int
+	// IssueReasons is why the actionable issues were actionable (one issue
+	// counts under every reason it matches). Zero for records written
+	// before the breakdown existed, which then render without it.
+	IssueReasons issueSyncReasons
+}
+
+// issueSyncReasons mirrors the by_* fields of a syncIssueMetadata record.
+type issueSyncReasons struct {
+	FalsePositive, Accepted, WontFix, ManualSeverity, Tags, Comments int
+}
+
+func (r issueSyncReasons) any() bool {
+	return r != issueSyncReasons{}
 }
 
 // collectSyncStats reads per-project sync records and returns a map
@@ -1491,6 +1504,14 @@ func collectSyncStats(store *common.DataStore) map[string]projectSyncCounts {
 			counts := out[key]
 			counts.IssueSynced = jsonInt(raw, "synced")
 			counts.IssueActionable = jsonInt(raw, "actionable")
+			counts.IssueReasons = issueSyncReasons{
+				FalsePositive:  jsonInt(raw, "by_status_false_positive"),
+				Accepted:       jsonInt(raw, "by_status_accepted"),
+				WontFix:        jsonInt(raw, "by_status_wont_fix"),
+				ManualSeverity: jsonInt(raw, "by_manual_severity"),
+				Tags:           jsonInt(raw, "by_tag"),
+				Comments:       jsonInt(raw, "by_comment"),
+			}
 			out[key] = counts
 		}
 	}
@@ -1536,7 +1557,9 @@ func attachSyncStats(projects []EntityItem, syncMap map[string]projectSyncCounts
 }
 
 // encodeSyncStats renders projectSyncCounts as a compact marker
-// payload: "i=<synced>/<actionable>,h=<synced>/<actionable>[,ack=N]".
+// payload: "i=<synced>/<actionable>[,ir=<fp>/<acc>/<wf>/<sev>/<tag>/<com>],
+// h=<synced>/<actionable>[,ack=N]". The ir= segment is the issue reason
+// breakdown, emitted only when the record carried one.
 // Each half is omitted when its actionable count is zero so the
 // renderer can split-and-render only the segments that exist. The
 // ack= segment is emitted whenever HotspotAckDemoted > 0 — #323's
@@ -1545,6 +1568,10 @@ func encodeSyncStats(c projectSyncCounts) string {
 	var parts []string
 	if c.IssueActionable > 0 {
 		parts = append(parts, fmt.Sprintf("i=%d/%d", c.IssueSynced, c.IssueActionable))
+		if r := c.IssueReasons; r.any() {
+			parts = append(parts, fmt.Sprintf("ir=%d/%d/%d/%d/%d/%d",
+				r.FalsePositive, r.Accepted, r.WontFix, r.ManualSeverity, r.Tags, r.Comments))
+		}
 	}
 	if c.HotspotActionable > 0 {
 		parts = append(parts, fmt.Sprintf("h=%d/%d", c.HotspotSynced, c.HotspotActionable))

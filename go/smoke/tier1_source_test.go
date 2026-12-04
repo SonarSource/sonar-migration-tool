@@ -379,6 +379,16 @@ func TestTier1_SourcePipeline(t *testing.T) {
 		requireExit(t, res, 0, "predictive_report")
 		assertPDF(t, filepath.Join(exportDir, "predictive_migration_summary.pdf"))
 
+		// The predictive run forecasts the issue-metadata sync: any
+		// syncIssueMetadata record it writes must have the real task's shape.
+		if dirs, _ := filepath.Glob(filepath.Join(exportDir, "predictive-*")); len(dirs) > 0 {
+			sort.Strings(dirs)
+			n := assertIssueSyncRecords(t, dirs[len(dirs)-1])
+			logf(t, "predictive_report: %d syncIssueMetadata record(s) (projects with sync-eligible issues)\n", n)
+		} else {
+			t.Errorf("predictive-report wrote no predictive-* run directory under %q", exportDir)
+		}
+
 		// #566: predictive-report applies the same default organization
 		// migrate would, so the mapping is filled in rather than read as a
 		// deliberate org skip. Still no Cloud call — asserted below.
