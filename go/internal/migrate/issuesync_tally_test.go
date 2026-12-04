@@ -55,7 +55,7 @@ func TestIssueSyncTallyMatchesRealSyncFilter(t *testing.T) {
 			actionable = append(actionable, s)
 		}
 	}
-	real := projectSyncStats{
+	realStats := projectSyncStats{
 		Actionable:  int64(len(actionable)),
 		A:           int64(len(actionable)),
 		SourceTotal: int64(len(source)),
@@ -76,7 +76,7 @@ func TestIssueSyncTallyMatchesRealSyncFilter(t *testing.T) {
 	if err := json.Unmarshal(records[0], &got); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(issueSyncRecord("cloud-app", real), &want); err != nil {
+	if err := json.Unmarshal(issueSyncRecord("cloud-app", realStats), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
