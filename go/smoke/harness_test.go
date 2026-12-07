@@ -465,6 +465,58 @@ func latestRunDir(t *testing.T, exportDir string) string {
 	return filepath.Join(exportDir, runs[len(runs)-1])
 }
 
+// issueSyncRecordFields are the fields every syncIssueMetadata record
+// carries — written by the real sync task and synthesized by the
+// predictive report from the same builder (migrate.issueSyncRecord).
+var issueSyncRecordFields = []string{
+	"cloud_project_key", "synced", "line_mismatch", "not_found", "actionable", "source_total",
+	"by_status_accepted", "by_status_false_positive", "by_status_wont_fix",
+	"by_manual_severity", "by_tag", "by_comment",
+}
+
+// assertIssueSyncRecords checks the shape of every syncIssueMetadata record
+// under runDir and returns how many there were. Zero records is not an
+// error here: the predictive report writes one only for projects with an
+// eligible issue, and the source project's triage state is not controlled
+// by this suite.
+func assertIssueSyncRecords(t *testing.T, runDir string) int {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(runDir, "syncIssueMetadata", "results.*.jsonl"))
+	if err != nil {
+		t.Fatalf("listing syncIssueMetadata results: %v", err)
+	}
+	n := 0
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("reading %q: %v", f, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			n++
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Errorf("syncIssueMetadata record in %q is not JSON: %v", f, err)
+				continue
+			}
+			for _, field := range issueSyncRecordFields {
+				if _, ok := rec[field]; !ok {
+					t.Errorf("syncIssueMetadata record in %q is missing %q: %s", f, field, line)
+				}
+			}
+			synced, _ := rec["synced"].(float64)
+			actionable, _ := rec["actionable"].(float64)
+			total, _ := rec["source_total"].(float64)
+			if synced > actionable || actionable > total {
+				t.Errorf("syncIssueMetadata record in %q breaks synced <= actionable <= source_total: %s", f, line)
+			}
+		}
+	}
+	return n
+}
+
 // assertPDF checks a file is a non-trivial PDF.
 func assertPDF(t *testing.T, path string) {
 	t.Helper()

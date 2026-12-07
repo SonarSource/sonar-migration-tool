@@ -208,6 +208,10 @@ func TestTier2_PathA_Transfer(t *testing.T) {
 				t.Errorf("expected %q under the latest run directory, but it is missing", p)
 			}
 		}
+		// The real sync writes one syncIssueMetadata record per project,
+		// now carrying the source total and the per-reason breakdown.
+		n := assertIssueSyncRecords(t, runDir)
+		logf(t, "transfer_artifacts: %d syncIssueMetadata record(s)\n", n)
 	})
 
 	t.Run("regtest", func(t *testing.T) {
@@ -716,6 +720,31 @@ func assertReportAccuracy(t *testing.T, mdPath string, observedWallClock time.Du
 	// section is present, it renders the exact heading the report package
 	// emits — never fails when the section is absent.
 	assertForcedMainBranchSectionWellFormed(t, string(raw))
+
+	// Assertion E: the issue-sync reason breakdown, when rendered, lists
+	// "<n> <reason>" items with known reason labels — never a raw ir=
+	// marker leaking through.
+	assertIssueSyncReasonsWellFormed(t, string(raw))
+}
+
+// issueSyncReasonsRE matches one rendered reason breakdown, e.g. "by reason:
+// 2 false positive, 3 with comments (an issue counts under every reason it
+// matches)".
+var issueSyncReasonsRE = regexp.MustCompile(`by reason: \d+ (false positive|accepted|won't fix|with manual severity|with custom tags|with comments)(, \d+ (false positive|accepted|won't fix|with manual severity|with custom tags|with comments))* \(an issue counts under every reason it matches\)`)
+
+func assertIssueSyncReasonsWellFormed(t *testing.T, raw string) {
+	t.Helper()
+	if strings.Contains(raw, "|syncStats:") {
+		t.Errorf("migration_summary.md leaks a raw |syncStats: marker")
+	}
+	n := strings.Count(raw, "by reason:")
+	if n == 0 {
+		t.Logf("assertIssueSyncReasonsWellFormed: no issue-sync reason breakdown in migration_summary.md (no triaged issues synced), skipping")
+		return
+	}
+	if got := len(issueSyncReasonsRE.FindAllString(raw, -1)); got != n {
+		t.Errorf("migration_summary.md has %d \"by reason:\" breakdown(s) but only %d are well formed", n, got)
+	}
 }
 
 // assertCumulativeReport checks that migration_summary.md is cumulative over

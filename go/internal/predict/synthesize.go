@@ -177,6 +177,9 @@ func synthesizeExtractDriven(exportDir, runDir string, extractMapping structure.
 	if err := synthesizeSyncHotspotMetadata(exportDir, runDir, extractMapping); err != nil {
 		return fmt.Errorf("synthesizing syncHotspotMetadata: %w", err)
 	}
+	if err := synthesizeSyncIssueMetadata(exportDir, runDir, extractMapping); err != nil {
+		return fmt.Errorf("synthesizing syncIssueMetadata: %w", err)
+	}
 	// #425 — predict which branches will migrate without their source
 	// (purged on the source server). Must run after the createProjects
 	// synthesis in synthesizeMappingTasks so it can join on the synthetic

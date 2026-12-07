@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"net/url"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
+	"github.com/sonar-solutions/sonar-migration-tool/internal/structure"
 	sqapi "github.com/sonar-solutions/sq-api-go"
 	sqtypes "github.com/sonar-solutions/sq-api-go/types"
 )
@@ -345,12 +347,17 @@ type actionableReasonBreakdown struct {
 func classifyActionableReasons(actionable []matchableIssue) actionableReasonBreakdown {
 	var b actionableReasonBreakdown
 	for _, iss := range actionable {
-		b.addStatus(iss)
-		b.comments += boolToInt(len(iss.Comments) > 0)
-		b.customTags += boolToInt(len(iss.Tags) > 0)
-		b.manualSeverity += boolToInt(iss.ManualSeverity)
+		b.add(iss)
 	}
 	return b
+}
+
+// add tallies every reason one actionable issue trips.
+func (b *actionableReasonBreakdown) add(iss matchableIssue) {
+	b.addStatus(iss)
+	b.comments += boolToInt(len(iss.Comments) > 0)
+	b.customTags += boolToInt(len(iss.Tags) > 0)
+	b.manualSeverity += boolToInt(iss.ManualSeverity)
 }
 
 // addStatus tallies the triage-status reasons for one issue.
@@ -592,14 +599,7 @@ func runSyncIssueMetadata(ctx context.Context, e *Executor) error {
 				CloudKey: cloudKey, OrgKey: orgKey, ServerURL: serverURL, ServerKey: serverKey,
 				Counter: counter, RuleDefaults: ruleDefaults, Submitted: submitted,
 			})
-			record, _ := json.Marshal(map[string]any{
-				"cloud_project_key": cloudKey,
-				"synced":            stats.A,
-				"line_mismatch":     stats.B,
-				"not_found":         stats.C,
-				"actionable":        stats.Actionable,
-			})
-			return w.WriteOne(record)
+			return w.WriteOne(issueSyncRecord(cloudKey, stats))
 		})
 	return err
 }
@@ -618,12 +618,42 @@ func runSyncIssueMetadata(ctx context.Context, e *Executor) error {
 // the hotspot is left in its default TO_REVIEW state. It IS NOT
 // counted in A — "synced" is reserved for hotspots whose status was
 // fully preserved on Cloud.
+//
+// SourceTotal and Reasons are issue-only: the number of source issues
+// considered, and why each actionable issue was actionable. They let the
+// migration report — and the predictive report, which computes the same
+// numbers from the extract — say how many false-positive / accepted /
+// commented issues the sync covers.
 type projectSyncStats struct {
-	Actionable int64
-	A          int64
-	B          int64
-	C          int64
-	AckDemoted int64
+	Actionable  int64
+	A           int64
+	B           int64
+	C           int64
+	AckDemoted  int64
+	SourceTotal int64
+	Reasons     actionableReasonBreakdown
+}
+
+// issueSyncRecord is the per-project syncIssueMetadata JSONL record. Shared
+// by the real task and by IssueSyncTally (the predictive report), so the
+// two can never disagree on its schema.
+func issueSyncRecord(cloudKey string, stats projectSyncStats) json.RawMessage {
+	r := stats.Reasons
+	record, _ := json.Marshal(map[string]any{
+		"cloud_project_key":        cloudKey,
+		"synced":                   stats.A,
+		"line_mismatch":            stats.B,
+		"not_found":                stats.C,
+		"actionable":               stats.Actionable,
+		"source_total":             stats.SourceTotal,
+		"by_status_accepted":       r.accepted,
+		"by_status_false_positive": r.falsePositive,
+		"by_status_wont_fix":       r.wontFix,
+		"by_manual_severity":       r.manualSeverity,
+		"by_tag":                   r.customTags,
+		"by_comment":               r.comments,
+	})
+	return record
 }
 
 // syncIssuesInput bundles syncProjectIssues' per-project arguments,
@@ -673,6 +703,7 @@ func syncProjectIssues(ctx context.Context, e *Executor, input syncIssuesInput) 
 		}
 	}
 	stats.Actionable = int64(len(actionable))
+	stats.SourceTotal = int64(len(sourceIssues))
 	if len(actionable) == 0 {
 		e.Logger.Debug("syncIssueMetadata: no actionable source issues after filter", "project", input.CloudKey, "source_total", len(sourceIssues))
 		return stats
@@ -681,6 +712,7 @@ func syncProjectIssues(ctx context.Context, e *Executor, input syncIssuesInput) 
 	// Logged before the indexing wait so the operator sees what the sync will
 	// do (and why) even while the wait is running.
 	breakdown := classifyActionableReasons(actionable)
+	stats.Reasons = breakdown
 	e.Logger.Info(fmt.Sprintf("syncIssueMetadata: %d of %d source issues eligible for sync "+
 		"(status: %d [accepted %d, false-positive %d, won't-fix %d], manual severity: %d, tags: %d, comments: %d; "+
 		"an issue is counted under every reason it matches)",
@@ -1225,12 +1257,15 @@ type ruleTagDefaults struct {
 // subtraction, in which case issue.Tags falls back to the raw API
 // values (the pre-fix behaviour, no worse than what shipped).
 func loadRuleTagDefaults(e *Executor) *ruleTagDefaults {
+	return newRuleTagDefaults(serverAgnosticExtractItems(e, "getRuleDetails"))
+}
+
+// newRuleTagDefaults indexes getRuleDetails records. Split from
+// loadRuleTagDefaults so the predictive report can build the same index
+// straight from the extract, without an Executor.
+func newRuleTagDefaults(items iter.Seq[structure.ExtractItem]) *ruleTagDefaults {
 	r := &ruleTagDefaults{bySrv: make(map[string]map[string]map[string]struct{})}
-	items, err := readExtractItems(e, "getRuleDetails")
-	if err != nil {
-		return r
-	}
-	for _, item := range items {
+	for item := range items {
 		key := extractField(item.Data, "key")
 		if key == "" {
 			continue
@@ -1301,45 +1336,13 @@ func loadMatchableIssues(e *Executor, serverURL, serverKey string, ruleDefaults 
 	var issues []matchableIssue
 	var excludedFixed int
 	for item := range scopedExtractItems(e, "getProjectIssuesFull", scope) {
-		status := strings.ToUpper(extractField(item.Data, "status"))
-		resolution := strings.ToUpper(extractField(item.Data, "resolution"))
-		issueStatus := strings.ToUpper(extractField(item.Data, "issueStatus"))
-
-		// Exclude CLOSED and FIXED — these have no Cloud counterpart.
-		if status == "CLOSED" {
-			continue
-		}
-		if resolution == "FIXED" || issueStatus == "FIXED" {
+		iss, outcome := matchableFromExtract(serverURL, item.Data, ruleDefaults)
+		switch outcome {
+		case extractIssueFixed:
 			excludedFixed++
-			continue
+		case extractIssueKept:
+			issues = append(issues, iss)
 		}
-
-		line := int(extractInt32Field(item.Data, "line"))
-
-		comments := parseIssueComments(item.Data)
-		rule := extractField(item.Data, "rule")
-		allTags := extractStringArray(item.Data, "tags")
-		userTags := ruleDefaults.UserTagsOnly(serverURL, rule, allTags)
-
-		issues = append(issues, matchableIssue{
-			Key:            extractField(item.Data, "key"),
-			Rule:           rule,
-			Component:      extractField(item.Data, "component"),
-			Line:           line,
-			Status:         extractField(item.Data, "status"),
-			Resolution:     extractField(item.Data, "resolution"),
-			IssueStatus:    extractField(item.Data, "issueStatus"),
-			Tags:           userTags,
-			AllTags:        allTags,
-			Comments:       comments,
-			Assignee:       extractField(item.Data, "assignee"),
-			ManualSeverity: extractBool(item.Data, "manualSeverity"),
-			Branch:         extractField(item.Data, "branch"),
-			Message:        extractField(item.Data, "message"),
-			Type:           extractField(item.Data, "type"),
-			Severity:       extractField(item.Data, "severity"),
-			Author:         extractField(item.Data, "author"),
-		})
 	}
 
 	// Surface the FIXED exclusion explicitly (#322) rather than dropping
@@ -1351,6 +1354,57 @@ func loadMatchableIssues(e *Executor, serverURL, serverKey string, ruleDefaults 
 			"project", serverKey, "excluded_fixed", excludedFixed)
 	}
 	return issues
+}
+
+// extractIssueOutcome classifies one getProjectIssuesFull record for the
+// metadata sync.
+type extractIssueOutcome int
+
+const (
+	// extractIssueKept — the issue can have a Cloud counterpart.
+	extractIssueKept extractIssueOutcome = iota
+	// extractIssueClosed — removed by analysis; no Cloud counterpart.
+	extractIssueClosed
+	// extractIssueFixed — the code was fixed; no Cloud counterpart (#322).
+	extractIssueFixed
+)
+
+// matchableFromExtract converts one extracted source issue into a
+// matchableIssue, or reports why it is excluded (CLOSED / FIXED). Shared by
+// loadMatchableIssues and IssueSyncTally so the real sync and the
+// predictive report see exactly the same source issues.
+func matchableFromExtract(serverURL string, data json.RawMessage, ruleDefaults *ruleTagDefaults) (matchableIssue, extractIssueOutcome) {
+	status := strings.ToUpper(extractField(data, "status"))
+	resolution := strings.ToUpper(extractField(data, "resolution"))
+	issueStatus := strings.ToUpper(extractField(data, "issueStatus"))
+	if status == "CLOSED" {
+		return matchableIssue{}, extractIssueClosed
+	}
+	if resolution == "FIXED" || issueStatus == "FIXED" {
+		return matchableIssue{}, extractIssueFixed
+	}
+
+	rule := extractField(data, "rule")
+	allTags := extractStringArray(data, "tags")
+	return matchableIssue{
+		Key:            extractField(data, "key"),
+		Rule:           rule,
+		Component:      extractField(data, "component"),
+		Line:           int(extractInt32Field(data, "line")),
+		Status:         extractField(data, "status"),
+		Resolution:     extractField(data, "resolution"),
+		IssueStatus:    extractField(data, "issueStatus"),
+		Tags:           ruleDefaults.UserTagsOnly(serverURL, rule, allTags),
+		AllTags:        allTags,
+		Comments:       parseIssueComments(data),
+		Assignee:       extractField(data, "assignee"),
+		ManualSeverity: extractBool(data, "manualSeverity"),
+		Branch:         extractField(data, "branch"),
+		Message:        extractField(data, "message"),
+		Type:           extractField(data, "type"),
+		Severity:       extractField(data, "severity"),
+		Author:         extractField(data, "author"),
+	}, extractIssueKept
 }
 
 // apiIssueToMatchable converts an sq-api-go Issue into the local

@@ -1377,15 +1377,10 @@ func successDetails(item EntityItem, predictive, hideCloudKey, labelProjectKey b
 	case !predictive && dataSkipped:
 		parts = append(parts, formatProjectDataSkipped(reason))
 	}
-	// #356 / #323 — render the per-project "x% of items with manual
-	// changes were successfully synchronized" comment plus the
-	// "N ACKNOWLEDGED hotspot(s) left as TO_REVIEW" callout.
-	// Suppressed when the project's data migration was skipped or
-	// failed (sync depends on a successful import). The predictive
-	// pipeline now synthesizes hotspot stats from the extract (#323),
-	// so this line renders in both actual and predictive reports —
-	// the i= segment is naturally absent on predict because issue
-	// sync cannot be predicted, but the h=/ack= segments are.
+	// pipeline synthesizes both hotspot and issue stats from the extract
+	// (#323 / IssueSyncTally), so this line renders in both actual and
+	// predictive reports; on predict every eligible item is assumed to
+	// match, so the percentage is always 100%.
 	if !dataSkipped && syncStats != "" {
 		if line := renderSyncStatsLine(syncStats); line != "" {
 			parts = append(parts, line)
@@ -1544,7 +1539,7 @@ func formatProjectDataSkipped(reason string) string {
 }
 
 // renderSyncStatsLine turns an attachSyncStats payload
-// ("i=42/50,h=10/12,ack=3") into a human-readable line. The marker
+// ("i=42/50,ir=3/2/0/1/4/5,h=10/12,ack=3") into a human-readable line. The marker
 // guarantees each segment has a fixed shape ("x=N/M" for fractions,
 // "ack=N" for the #323 ACKNOWLEDGED demotion callout); we render the
 // fraction and truncated percent, or the count + explanation.
@@ -1554,6 +1549,10 @@ func renderSyncStatsLine(payload string) string {
 		switch {
 		case strings.HasPrefix(seg, "i="):
 			if s := formatSyncStatSegment("issues with manual changes", seg[2:]); s != "" {
+				segments = append(segments, s)
+			}
+		case strings.HasPrefix(seg, "ir="):
+			if s := formatIssueReasonsSegment(seg[len("ir="):]); s != "" {
 				segments = append(segments, s)
 			}
 		case strings.HasPrefix(seg, "h="):
@@ -1567,6 +1566,35 @@ func renderSyncStatsLine(payload string) string {
 		}
 	}
 	return strings.Join(segments, "; ")
+}
+
+// issueReasonLabels names the ir= segment's slash-separated counts, in
+// encodeSyncStats order.
+var issueReasonLabels = []string{"false positive", "accepted", "won't fix", "with manual severity", "with custom tags", "with comments"}
+
+// formatIssueReasonsSegment renders the ir= issue reason breakdown, e.g.
+// "by reason: 3 false positive, 2 accepted, 4 with comments (an issue counts
+// under every reason it matches)". Zero reasons are left out; a malformed
+// payload renders nothing.
+func formatIssueReasonsSegment(value string) string {
+	fields := strings.Split(value, "/")
+	if len(fields) != len(issueReasonLabels) {
+		return ""
+	}
+	var parts []string
+	for i, f := range fields {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return ""
+		}
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, issueReasonLabels[i]))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "by reason: " + strings.Join(parts, ", ") + " (an issue counts under every reason it matches)"
 }
 
 // formatAckDemotedSegment renders the ACKNOWLEDGED-hotspot segment: "N
