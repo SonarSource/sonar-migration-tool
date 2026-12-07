@@ -1377,15 +1377,10 @@ func successDetails(item EntityItem, predictive, hideCloudKey, labelProjectKey b
 	case !predictive && dataSkipped:
 		parts = append(parts, formatProjectDataSkipped(reason))
 	}
-	// #356 / #323 — render the per-project "x% of items with manual
-	// changes were successfully synchronized" comment plus the
-	// "N ACKNOWLEDGED hotspot(s) left as TO_REVIEW" callout.
-	// Suppressed when the project's data migration was skipped or
-	// failed (sync depends on a successful import). The predictive
-	// pipeline now synthesizes hotspot stats from the extract (#323),
-	// so this line renders in both actual and predictive reports —
-	// the i= segment is naturally absent on predict because issue
-	// sync cannot be predicted, but the h=/ack= segments are.
+	// pipeline synthesizes both hotspot and issue stats from the extract
+	// (#323 / IssueSyncTally), so this line renders in both actual and
+	// predictive reports; on predict every eligible item is assumed to
+	// match, so the percentage is always 100%.
 	if !dataSkipped && syncStats != "" {
 		if line := renderSyncStatsLine(syncStats); line != "" {
 			parts = append(parts, line)
