@@ -111,9 +111,9 @@ type configFileShape struct {
 }
 
 // unifiedSourceBlock mirrors the "source" sub-object documented in
-// #266. The enterprise_key / organization_key / edition / run_id
-// fields are accepted but currently ignored — they're provisional for
-// future SQC-to-SQC migration work.
+// #266. organization_key makes the source a SonarQube Cloud organization
+// (#552, see ExtractConfig.SourceOrganization); the enterprise_key /
+// edition / run_id fields are accepted but currently ignored.
 type unifiedSourceBlock struct {
 	URL             string `json:"url"`
 	Token           string `json:"token"`
@@ -127,9 +127,13 @@ type unifiedSourceBlock struct {
 	TargetTask      string `json:"target_task"`
 	ExtractID       string `json:"extract_id"`
 	EnterpriseKey   string `json:"enterprise_key"`   // provisional, ignored
-	OrganizationKey string `json:"organization_key"` // provisional, ignored
+	OrganizationKey string `json:"organization_key"` // SonarQube Cloud source organization, #552
 	Edition         string `json:"edition"`          // provisional, ignored
 	RunID           string `json:"run_id"`           // ignored by extract
+	// RepositoryOwnerMap rewrites GitHub repository owners read from a
+	// SonarQube Cloud source's bindings (#552). See
+	// ExtractConfig.RepositoryOwnerMap.
+	RepositoryOwnerMap map[string]string `json:"repository_owner_map"`
 	// BranchRegexp, when set, overrides the top-level "branch_regexp" for
 	// this source. #582.
 	BranchRegexp string `json:"branch_regexp"`
@@ -260,6 +264,8 @@ func (s configFileShape) applyUnifiedShapeTo(cfg *ExtractConfig) {
 		cfg.ExtractID = s.Source.ExtractID
 		cfg.Concurrency = s.Source.Concurrency
 		cfg.Timeout = s.Source.Timeout
+		cfg.SourceOrganization = s.Source.OrganizationKey
+		cfg.RepositoryOwnerMap = s.Source.RepositoryOwnerMap
 	}
 	// Fall back to top-level for concurrency / timeout when the
 	// source block didn't override.

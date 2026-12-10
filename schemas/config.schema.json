@@ -231,7 +231,12 @@
         },
         "organization_key": {
           "type": ["string", "null"],
-          "description": "PROVISIONAL — ignored today; reserved for future SQC-to-SQC migration source side."
+          "description": "Issue #552: when set, the source url is a SonarQube Cloud instance and this is the organization extract reads (SonarQube Cloud organization to organization migration). Every source request carries organization=<key>, the SonarQube Server-only tasks are skipped, and bindings and new code periods are read through their SonarQube Cloud equivalents. Unset: the source is a SonarQube Server."
+        },
+        "repository_owner_map": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": "string" },
+          "description": "Issue #552, SonarQube Cloud source only: rewrites the owner of the GitHub repositories read from the source project bindings, old owner to new owner (case-insensitive), e.g. {\"SonarSource\": \"Sonar-Private\"} for repositories transferred to another GitHub organization since they were bound."
         },
         "edition": {
           "$ref": "#/$defs/edition",

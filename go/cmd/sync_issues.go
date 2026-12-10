@@ -126,9 +126,14 @@ func init() {
 // flag values. Mirrors transferConfig, minus the skip-flags (this command's
 // entire job is the sync) and the mandatory single-project requirement.
 type syncIssuesConfig struct {
-	sourceURL   string
-	sourceToken string
-	projectKeys []string
+	// sourceOrganization / repositoryOwnerMap come from the config file's
+	// source.organization_key / source.repository_owner_map: a SonarQube
+	// Cloud organization as the source (#552).
+	sourceOrganization string
+	repositoryOwnerMap map[string]string
+	sourceURL          string
+	sourceToken        string
+	projectKeys        []string
 	// projectKeyRegexp is the replacement for the deprecated, repeatable
 	// projectKeys above (#592): a single anchored-regex pattern, resolved
 	// against the source project list by resolveSyncIssuesProjectKeyRegexp
@@ -171,6 +176,8 @@ func loadSyncIssuesFileDefaults(path string) (syncIssuesConfig, error) {
 
 	cfg.sourceURL = extractCfg.URL
 	cfg.sourceToken = extractCfg.Token
+	cfg.sourceOrganization = extractCfg.SourceOrganization
+	cfg.repositoryOwnerMap = extractCfg.RepositoryOwnerMap
 	// extractCfg.ProjectKey already resolved the config file's top-level /
 	// source.project_key_regexp (and the deprecated project_key) via
 	// extract.LoadExtractConfigFile — inherit it directly rather than
@@ -285,14 +292,16 @@ func resolveSyncIssuesProjectKeyRegexp(ctx context.Context, cfg *syncIssuesConfi
 			"project_key", cfg.projectKeys, "project_key_regexp", cfg.projectKeyRegexp)
 	}
 	matched, err := extract.ResolveProjectKeys(ctx, extract.ExtractConfig{
-		URL:          cfg.sourceURL,
-		Token:        cfg.sourceToken,
-		Timeout:      cfg.sourceTimeout,
-		PEMFilePath:  cfg.pemFilePath,
-		KeyFilePath:  cfg.keyFilePath,
-		CertPassword: cfg.certPassword,
-		Insecure:     cfg.insecure,
-		Debug:        cfg.debug,
+		SourceOrganization: cfg.sourceOrganization,
+		RepositoryOwnerMap: cfg.repositoryOwnerMap,
+		URL:                cfg.sourceURL,
+		Token:              cfg.sourceToken,
+		Timeout:            cfg.sourceTimeout,
+		PEMFilePath:        cfg.pemFilePath,
+		KeyFilePath:        cfg.keyFilePath,
+		CertPassword:       cfg.certPassword,
+		Insecure:           cfg.insecure,
+		Debug:              cfg.debug,
 	}, cfg.projectKeyRegexp)
 	if err != nil {
 		return err
@@ -353,6 +362,8 @@ func runSyncIssuesCmd(cmd *cobra.Command, _ []string) error {
 
 	printPhase(1, 3, "Extracting from "+sqServerName+"...")
 	skipped, err := extract.RunExtract(ctx, extract.ExtractConfig{
+		SourceOrganization: cfg.sourceOrganization,
+		RepositoryOwnerMap: cfg.repositoryOwnerMap,
 		URL:                cfg.sourceURL,
 		Token:              cfg.sourceToken,
 		ExportDirectory:    cfg.exportDir,

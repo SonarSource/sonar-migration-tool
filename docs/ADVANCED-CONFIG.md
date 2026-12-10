@@ -86,7 +86,9 @@ Only `source.url` / `source.token` (for `extract`) and `target.url` / `target.to
 | `source.portfolio_name_regexp` | `--portfolio_name_regexp` | top-level | No | Override top-level `portfolio_name_regexp` for extract. |
 | `source.permission_template_regexp` | `--permission_template_regexp` | top-level | No | Override top-level `permission_template_regexp` for extract. Regexp of permission template names to extract, implicitly anchored (`^...$`). |
 | `source.branch_analyzed_after` | `--branch_analyzed_after` | top-level | No | Override the top-level `branch_analyzed_after` for extract only. An explicit empty string clears any top-level value (extract sees every branch even if migrate is filtered). |
-| `source.enterprise_key`, `source.organization_key`, `source.edition` | — | `null` / `enterprise` | No | Provisional — accepted but ignored today; reserved for future SQC-to-SQC migration. |
+| `source.organization_key` | — | `null` | No | Makes the source a **SonarQube Cloud organization** (organization-to-organization migration, #552). See [SonarQube Cloud organization as the source](#sonarqube-cloud-organization-as-the-source). |
+| `source.repository_owner_map` | — | `null` | No | SonarQube Cloud source only: `{"<old GitHub owner>": "<new GitHub owner>"}` applied to the repositories of the source project bindings (#552). |
+| `source.enterprise_key`, `source.edition` | — | `null` / `enterprise` | No | Provisional — accepted but ignored today. |
 | `source.run_id` | — | `null` | No | Ignored by `extract`; present for shape symmetry with `target`. |
 
 ### `target` block — SonarQube Cloud side (`migrate`, `reset`, `transfer`)
@@ -173,7 +175,40 @@ The CLI flags `--skip_issue_sync` and `--skip_project_data_migration` on `migrat
 | `extract_id` | | Reuse an existing extract directory ID instead of generating a new one — resume after a failure. |
 | `branch_regexp` | | Override top-level default. Regexp pattern of branch names to extract, implicitly anchored (`^...$`). The main branch is always extracted regardless of match. |
 | `branch_analyzed_after` | | Override the top-level `branch_analyzed_after` for extract only (`YYYY-MM-DD`). An explicit empty string here clears any top-level value, so extract sees every branch even if `migrate` is filtered. See [Top-level fields](#top-level-fields) for the full behavior. Issue #583. |
-| `enterprise_key` / `organization_key` / `edition` | | Provisional — accepted but ignored today; reserved for future SQC-to-SQC migration. |
+| `organization_key` | | SonarQube Cloud organization to read from instead of a SonarQube Server (#552). See [SonarQube Cloud organization as the source](#sonarqube-cloud-organization-as-the-source). |
+| `repository_owner_map` | | SonarQube Cloud source only: rewrites the GitHub owner of the source project bindings, e.g. `{"SonarSource": "Sonar-Private"}` (#552). |
+| `enterprise_key` / `edition` | | Provisional — accepted but ignored today. |
+
+### SonarQube Cloud organization as the source
+
+Setting `source.organization_key` points `extract`, `transfer` and `sync-issues` at a SonarQube Cloud organization instead of a SonarQube Server, to move projects from one SonarQube Cloud organization to another (#552). There is no CLI flag yet: use the config file.
+
+```json
+{
+  "source": {
+    "url": "https://sonarcloud.io",
+    "token": "<token of a member of the source organization>",
+    "organization_key": "old-org",
+    "repository_owner_map": { "OldGitHubOrg": "NewGitHubOrg" }
+  },
+  "target": { "url": "https://sonarcloud.io", "token": "...", "enterprise_key": "..." }
+}
+```
+
+What changes on the source side:
+
+- Every request carries `organization=<organization_key>`. A pre-flight checks that the organization exists and is visible to the token.
+- Version and edition are not detected: SonarQube Cloud answers `api/server/version` with `8.0.0.x`, which would select the pre-10 code paths. The extract uses the current API shapes.
+- Tasks with no SonarQube Cloud endpoint are skipped: server info, plugins, license usage, AI CodeFix enablement, users and user tokens, quality gate group and user permissions, portfolios and applications, the global new code period and the global Compute Engine activity.
+- DevOps platform bindings are read from `api/navigation/component`. Only GitHub.com bindings are carried over; projects bound to another platform migrate unbound, with a warning. `repository_owner_map` rewrites the repository owner for repositories transferred to another GitHub organization, which SonarQube Cloud still reports under their old owner.
+- New code definitions are read from the `sonar.leak.period` settings. `days` and `previous_version` are migrated; other types fall back to the target organization default, as for a SonarQube Server source.
+- The main branch name is added to the extracted project details, which SonarQube Cloud's `api/navigation/component` does not return.
+
+Limits to know before you start:
+
+- Project keys are unique across a SonarQube Cloud instance. On the same instance, the target key must differ from the source key (the default `project_key_pattern` adds the target organization), or the source project must be renamed first.
+- A GitHub.com repository is bound to one project per GitHub deployment: binding it in the target organization removes the binding of the source project, and with it the source project's pull request decoration.
+- One source organization per export directory: extracts are identified by their server URL, which every organization of an instance shares.
 
 ---
 

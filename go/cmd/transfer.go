@@ -260,6 +260,11 @@ func init() {
 
 // transferConfig holds the resolved configuration after merging file and flag values.
 type transferConfig struct {
+	// sourceOrganization / repositoryOwnerMap come from the config file's
+	// source.organization_key / source.repository_owner_map: a SonarQube
+	// Cloud organization as the source (#552).
+	sourceOrganization  string
+	repositoryOwnerMap  map[string]string
 	sourceURL           string
 	sourceToken         string
 	projectKey          string
@@ -469,6 +474,8 @@ func loadTransferFileDefaults(path string) (transferConfig, error) {
 
 	cfg.sourceURL = extractCfg.URL
 	cfg.sourceToken = extractCfg.Token
+	cfg.sourceOrganization = extractCfg.SourceOrganization
+	cfg.repositoryOwnerMap = extractCfg.RepositoryOwnerMap
 	cfg.projectKey = common.ResolveDeprecatedProjectKey(overlay.ProjectKey, overlay.ProjectKeyRegexp)
 	cfg.targetURL = migrateCfg.URL
 	cfg.targetToken = migrateCfg.Token
@@ -754,14 +761,16 @@ func resolveTransferProjectKeys(ctx context.Context, cfg transferConfig) ([]stri
 		return nil, fmt.Errorf("invalid --%s/--%s pattern %q: %w", flagProjectKeyRegexp, flagProjectKey, cfg.projectKey, err)
 	}
 	allKeys, err := extract.ListAllProjectKeys(ctx, extract.ExtractConfig{
-		URL:          cfg.sourceURL,
-		Token:        cfg.sourceToken,
-		Timeout:      cfg.sourceTimeout,
-		PEMFilePath:  cfg.pemFilePath,
-		KeyFilePath:  cfg.keyFilePath,
-		CertPassword: cfg.certPassword,
-		Insecure:     cfg.insecure,
-		Debug:        cfg.debug,
+		SourceOrganization: cfg.sourceOrganization,
+		RepositoryOwnerMap: cfg.repositoryOwnerMap,
+		URL:                cfg.sourceURL,
+		Token:              cfg.sourceToken,
+		Timeout:            cfg.sourceTimeout,
+		PEMFilePath:        cfg.pemFilePath,
+		KeyFilePath:        cfg.keyFilePath,
+		CertPassword:       cfg.certPassword,
+		Insecure:           cfg.insecure,
+		Debug:              cfg.debug,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing projects on %s: %w", cfg.sourceURL, err)
@@ -790,17 +799,19 @@ func runTransferExtract(ctx context.Context, cfg transferConfig) ([]string, erro
 		return nil, err
 	}
 	skipped, err := extract.RunExtract(ctx, extract.ExtractConfig{
-		URL:             cfg.sourceURL,
-		Token:           cfg.sourceToken,
-		ExportDirectory: cfg.exportDir,
-		ProjectKeys:     projectKeys,
-		Concurrency:     cfg.sourceConcurrency,
-		Timeout:         cfg.sourceTimeout,
-		PEMFilePath:     cfg.pemFilePath,
-		KeyFilePath:     cfg.keyFilePath,
-		CertPassword:    cfg.certPassword,
-		Insecure:        cfg.insecure,
-		BranchRegexp:    cfg.sourceBranchRegexp,
+		SourceOrganization: cfg.sourceOrganization,
+		RepositoryOwnerMap: cfg.repositoryOwnerMap,
+		URL:                cfg.sourceURL,
+		Token:              cfg.sourceToken,
+		ExportDirectory:    cfg.exportDir,
+		ProjectKeys:        projectKeys,
+		Concurrency:        cfg.sourceConcurrency,
+		Timeout:            cfg.sourceTimeout,
+		PEMFilePath:        cfg.pemFilePath,
+		KeyFilePath:        cfg.keyFilePath,
+		CertPassword:       cfg.certPassword,
+		Insecure:           cfg.insecure,
+		BranchRegexp:       cfg.sourceBranchRegexp,
 		// Transfer extracts the project's issues and hotspots so the
 		// downstream migrate phase can replay them. Only skipped when
 		// the operator opts out of project-data migration entirely
