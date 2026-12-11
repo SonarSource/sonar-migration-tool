@@ -6,6 +6,8 @@ package migrate
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -63,6 +65,30 @@ func TestEventHandler_Passthrough(t *testing.T) {
 	}
 	if got := e.Attrs["k"]; got != "v" {
 		t.Errorf("attr k: got %v, want %q", got, "v")
+	}
+}
+
+// TestEventHandler_ErrorAttrKeepsMessage asserts that an error attr reaches
+// run_events.jsonl as its message. Stored as the raw error value it encoded
+// as {}, which hid why a project's main branch failed to import.
+func TestEventHandler_ErrorAttrKeepsMessage(t *testing.T) {
+	logger, _, c := newEventLogger(t)
+
+	logger.Warn("main branch not imported", "err", errors.New("CE task FAILED: boom"))
+
+	events := c.snapshot()
+	if len(events) != 1 {
+		t.Fatalf("expected exactly 1 captured event, got %d: %+v", len(events), events)
+	}
+	if got := events[0].Attrs["err"]; got != "CE task FAILED: boom" {
+		t.Errorf("err attr: got %#v, want the error message", got)
+	}
+	line, err := json.Marshal(events[0])
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	if !strings.Contains(string(line), `"err":"CE task FAILED: boom"`) {
+		t.Errorf("encoded event lost the error message: %s", line)
 	}
 }
 
