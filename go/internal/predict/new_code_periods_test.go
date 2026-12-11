@@ -104,3 +104,13 @@ func TestSynthesizeSetNewCodePeriods(t *testing.T) {
 		}
 	}
 }
+
+// #696 — a project-level specific-analysis new code is approximated with two
+// analyses rather than replaced by the org default, so it must not produce the
+// ncd_fallback record that routes the project to Partial.
+func TestNCDOverrideRecordSpecificAnalysisIsNotAFallback(t *testing.T) {
+	got := ncdOverrideRecord(json.RawMessage(`{"type":"SPECIFIC_ANALYSIS"}`), "cloud", false, map[string]bool{}, map[string]bool{})
+	if got != nil {
+		t.Errorf("SPECIFIC_ANALYSIS must not be an org-default fallback, got %v", got)
+	}
+}

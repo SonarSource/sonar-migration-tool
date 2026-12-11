@@ -315,6 +315,7 @@ func TestTier2_PathB_FullPipeline(t *testing.T) {
 		)
 		requireExit(t, res, 0, "migrate")
 		assertNoPanics(t, res.combined())
+		assertBaselineScansSubmitted(t, exportDir)
 	})
 
 	t.Run("regtest", func(t *testing.T) {
@@ -940,4 +941,30 @@ func assertTotalDurationSane(t *testing.T, lines []string, observedWallClock tim
 		return
 	}
 	logf(t, "report_accuracy: no duration-like line found near \"duration\"/\"elapsed\"; skipping Assertion C\n")
+}
+
+// assertBaselineScansSubmitted covers #696: a branch whose new code period is
+// PREVIOUS_VERSION or SPECIFIC_ANALYSIS gets a second, backdated analysis
+// ahead of its latest one. The harness holds no SonarQube Cloud token (see
+// smokeConfig), so it cannot count the target's analyses; it counts the
+// /api/ce/submit calls in the migrate run's requests.log instead. With B
+// baseline branches the run submits at least B+1 reports. Skips itself, with
+// a log line, when the source project has no such branch or the run left no
+// requests.log, so a fixture without a previous-version project stays green.
+func assertBaselineScansSubmitted(t *testing.T, exportDir string) {
+	t.Helper()
+	baselines := readNewCodeBaselines(t, extractRunDir(t, exportDir))
+	if len(baselines) == 0 {
+		logf(t, "baseline_scans: source project has no PREVIOUS_VERSION / SPECIFIC_ANALYSIS branch, skipping\n")
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(latestRunDir(t, exportDir), "requests.log"))
+	if err != nil {
+		logf(t, "baseline_scans: no requests.log in the migrate run dir (%v), skipping\n", err)
+		return
+	}
+	submits := strings.Count(string(raw), "/api/ce/submit")
+	if want := len(baselines) + 1; submits < want {
+		t.Errorf("baseline_scans: %d baseline branch(es) need at least %d report submissions, requests.log shows %d", len(baselines), want, submits)
+	}
 }

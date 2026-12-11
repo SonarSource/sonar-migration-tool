@@ -117,6 +117,7 @@ func TestTier1_SourcePipeline(t *testing.T) {
 		}
 		assertMeasuresIncludeNcloc(t, runDir)
 		assertExtractBookkeeping(t, runDir)
+		assertNewCodeBaselines(t, runDir)
 	})
 
 	// #688: an extract limited by --objects to a category that needs no
@@ -807,5 +808,75 @@ func appendLine(t *testing.T, path, line string) {
 	data = append(data, line+"\n"...)
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+// newCodeBaseline is one getNewCodeBaselines extract record (#696): the
+// analysis that starts a branch's new code period when that period is
+// PREVIOUS_VERSION or SPECIFIC_ANALYSIS, which migrate submits as a second,
+// backdated analysis ahead of the branch's latest one.
+type newCodeBaseline struct {
+	ProjectKey           string `json:"projectKey"`
+	Branch               string `json:"branch"`
+	ServerURL            string `json:"serverUrl"`
+	NCDType              string `json:"ncdType"`
+	Date                 string `json:"date"`
+	ProjectVersion       string `json:"projectVersion"`
+	LatestProjectVersion string `json:"latestProjectVersion"`
+}
+
+// readNewCodeBaselines reads every getNewCodeBaselines record under runDir.
+// The task writes nothing for a project whose branches use days or a
+// reference branch, so an empty result is a valid outcome, not an error.
+func readNewCodeBaselines(t *testing.T, runDir string) []newCodeBaseline {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(runDir, "getNewCodeBaselines", "results.*.jsonl"))
+	if err != nil {
+		t.Fatalf("listing getNewCodeBaselines results: %v", err)
+	}
+	var out []newCodeBaseline
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("reading %q: %v", f, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			var rec newCodeBaseline
+			if line == "" || json.Unmarshal([]byte(line), &rec) != nil {
+				continue
+			}
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// assertNewCodeBaselines checks the #696 extract task ran (it is always on,
+// with no flag) and that every record it wrote is well formed. Whether any
+// record exists depends on the source project's new code type, so none is
+// logged, not failed.
+func assertNewCodeBaselines(t *testing.T, runDir string) {
+	t.Helper()
+	if !fileExists(filepath.Join(runDir, ".done", "getNewCodeBaselines")) {
+		t.Errorf("expected a done marker for getNewCodeBaselines under %q", filepath.Join(runDir, ".done"))
+	}
+	recs := readNewCodeBaselines(t, runDir)
+	if len(recs) == 0 {
+		logf(t, "new_code_baselines: no PREVIOUS_VERSION / SPECIFIC_ANALYSIS branch in this extract, nothing further to check\n")
+		return
+	}
+	for _, r := range recs {
+		if r.ProjectKey == "" || r.Branch == "" || r.ServerURL == "" {
+			t.Errorf("getNewCodeBaselines record missing projectKey/branch/serverUrl: %+v", r)
+		}
+		if r.NCDType != "PREVIOUS_VERSION" && r.NCDType != "SPECIFIC_ANALYSIS" {
+			t.Errorf("getNewCodeBaselines record has ncdType %q, want PREVIOUS_VERSION or SPECIFIC_ANALYSIS: %+v", r.NCDType, r)
+		}
+		if _, err := time.Parse(time.RFC3339, r.Date); err != nil {
+			t.Errorf("getNewCodeBaselines record has unparseable date %q: %+v", r.Date, r)
+		}
+		if r.NCDType == "PREVIOUS_VERSION" && r.ProjectVersion == r.LatestProjectVersion {
+			t.Errorf("a PREVIOUS_VERSION baseline must belong to an earlier version than the latest analysis, both are %q: %+v", r.ProjectVersion, r)
+		}
 	}
 }

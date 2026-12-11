@@ -16,9 +16,14 @@ import (
 // definition types that exist on SQC at org level but NOT at project
 // level — the real migrate task falls back to the org default for
 // these. Mirrored from migrate.sqcProjectNewCodeType (the inverse set).
+//
+// SPECIFIC_ANALYSIS is deliberately absent (#696): it is not applied at
+// project scope either, but the migration approximates it by pushing two
+// analyses instead of falling back to the org default, so the project is a
+// Near Full Migration (flagged by the summary collector from the
+// getNewCodePeriods extract, with the branches listed), not a Partial one.
 var ncdTypesNotOnSQCProjectScope = map[string]bool{
-	"REFERENCE_BRANCH":  true,
-	"SPECIFIC_ANALYSIS": true,
+	"REFERENCE_BRANCH": true,
 }
 
 // synthesizeSetNewCodePeriods reads each project's NCD type from the
