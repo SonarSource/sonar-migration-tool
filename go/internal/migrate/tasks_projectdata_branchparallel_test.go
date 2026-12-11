@@ -147,7 +147,8 @@ func newCEServer(t *testing.T, rec *ceRecorder) *httptest.Server {
 
 // newCancelOnBranchHandshakeServer serves the same submit/poll pair as
 // newCEServer, but cancels the run the first time a NON-main branch opens its
-// "Create analysis" handshake. Main never calls that endpoint, so the cancel
+// "Create analysis" handshake. Main's own handshake names no branch, so it is
+// told apart by the absence of branchName and never cancels: the cancel
 // always lands after main is fully imported and recorded. Cancelling any
 // earlier fails MAIN instead, and Phase 1's own "main branch CE failed" path
 // would then write the skip rows while Phase 2 never runs at all.
@@ -157,7 +158,11 @@ func newCancelOnBranchHandshakeServer(t *testing.T, cancel context.CancelFunc) *
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/analysis/analyses":
-			once.Do(cancel)
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["branchName"] != "" {
+				once.Do(cancel)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "an-1", "branchId": "br-1", "branchType": "LONG",
 			})
