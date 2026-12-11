@@ -697,13 +697,50 @@ func TestMigrateBranchHistoryLooksUpTheTargetDateByTargetBranchName(t *testing.T
 	migrateBranchHistory(context.Background(), tgt.e, bctx, branchInfo{Name: branchMain, IsMain: true}, "master")
 
 	histWantDates(t, "submitted analysis dates", histUploadDates(t, tgt.rec), d2, d3)
-	if n := tgt.rec.count("/analysis/analyses"); n != 0 {
-		t.Errorf("the main branch needs no create-analysis handshake, got %d", n)
+	// The main branch shakes hands once per report too: without it SonarQube
+	// Cloud rejects every main-branch analysis after a project's first one.
+	// Its handshake names no branch, so it cannot create or retype one.
+	if n := tgt.rec.count("/analysis/analyses"); n != 2 {
+		t.Errorf("want one create-analysis handshake per main-branch point, got %d", n)
 	}
+	for i, body := range tgt.hs.requestBodies() {
+		for _, k := range []string{"branchName", "branchType", "targetBranchName"} {
+			if body[k] != "" {
+				t.Errorf("main handshake %d sent %s=%q, want it omitted", i+1, k, body[k])
+			}
+		}
+	}
+	ids := tgt.hs.issuedIDs()
 	for i, u := range tgt.rec.allUploads() {
-		if got := histMetadata(t, u.report).GetBranchName(); got != "master" {
+		md := histMetadata(t, u.report)
+		if got := md.GetBranchName(); got != "master" {
 			t.Errorf("upload %d branchName = %q, want the target's main branch %q", i+1, got, "master")
 		}
+		if i < len(ids) && md.GetAnalysisUuid() != ids[i] {
+			t.Errorf("upload %d analysis_uuid = %q, want the handshake's id %q", i+1, md.GetAnalysisUuid(), ids[i])
+		}
+	}
+}
+
+// TestMainBranchHandshakeFailureStillSubmits pins preCreateMainAnalysis's
+// fallback: a failed main-branch handshake must not block the report. It is
+// submitted without an analysis_uuid, exactly as before the main branch shook
+// hands at all, which SonarQube Cloud still accepts for a first analysis.
+func TestMainBranchHandshakeFailureStillSubmits(t *testing.T) {
+	const d1 = "2022-01-15T00:00:00Z"
+	tgt := newHistTarget(t, 1)
+	histSeedBranch(tgt.e, branchMain, d1)
+
+	migrateBranchHistory(context.Background(), tgt.e, histBranchContext(), branchInfo{Name: branchMain, IsMain: true}, "master")
+
+	histWantDates(t, "submitted analysis dates", histUploadDates(t, tgt.rec), d1)
+	for i, u := range tgt.rec.allUploads() {
+		if got := histMetadata(t, u.report).GetAnalysisUuid(); got != "" {
+			t.Errorf("upload %d analysis_uuid = %q, want empty after a failed handshake", i+1, got)
+		}
+	}
+	if !strings.Contains(tgt.logs.String(), "create-analysis handshake failed for the main branch") {
+		t.Errorf("expected the handshake failure to be logged: %s", tgt.logs.String())
 	}
 }
 

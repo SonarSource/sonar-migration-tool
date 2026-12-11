@@ -799,18 +799,24 @@ func changesetsByComponentKey(changesets map[int32]*pb.Changesets, cr *scanrepor
 }
 
 // preCreateBranchAnalysis performs the SonarCloud "Create analysis"
-// handshake for a non-main branch, returning the analysis UUID to stamp
-// into the report metadata (analysis_uuid, field 19) so the CE binds the
-// report to the pre-created branch. Without it the CE accepts the report
-// (task SUCCESS) but never creates the branch.
+// handshake, returning the analysis UUID to stamp into the report metadata
+// (analysis_uuid, field 19). For a non-main branch it binds the report to the
+// pre-created branch: without it the CE accepts the report (task SUCCESS) but
+// never creates the branch.
 //
-// The main branch needs no handshake — its first analysis establishes it —
-// so this returns an empty UUID for it.
+// The main branch needs it too, from its second analysis on. Without a
+// handshake the CE accepts a project's FIRST main-branch report but rejects
+// every later one with the opaque "There was an issue whilst processing the
+// report" — live-verified on SonarQube Cloud: two plain reports in a row, the
+// second failed; the same two with the handshake both succeeded. That broke
+// --migrate_history (the first history point landed, every later point and
+// the current snapshot failed, so the main branch was never imported or
+// renamed) and any re-run into an existing project. See preCreateMainAnalysis.
 func preCreateBranchAnalysis(ctx context.Context, e *Executor, input importBranchInput,
 	targetBranch, projectVersion string,
 ) (string, error) {
 	if input.IsMain {
-		return "", nil
+		return preCreateMainAnalysis(ctx, e, input, projectVersion), nil
 	}
 	branchType := "long"
 	if input.ShortLived {
@@ -840,6 +846,34 @@ func preCreateBranchAnalysis(ctx context.Context, e *Executor, input importBranc
 		"analysisUuid", res.AnalysisUUID, "branchType", res.BranchType,
 		"referenceBranch", res.ReferenceBranchName)
 	return res.AnalysisUUID, nil
+}
+
+// preCreateMainAnalysis runs the handshake for the main branch the way a
+// scanner with no sonar.branch.name does: no branch name, type or target, so
+// it anchors on whatever the main branch is called on the target (SonarCloud's
+// default name before the #428 rename) and never changes the branch.
+//
+// A failure is not fatal and yields an empty UUID, which submits exactly as
+// this tool did before: still accepted for a project's first analysis, so a
+// handshake outage cannot break the plain one-report migration.
+func preCreateMainAnalysis(ctx context.Context, e *Executor, input importBranchInput, projectVersion string) string {
+	if e.RawAPI == nil || e.APIURL == "" {
+		return ""
+	}
+	res, err := scanreport.PreCreateAnalysis(ctx, e.RawAPI.HTTPClient(), scanreport.AnalysisConfig{
+		APIURL:         e.APIURL,
+		OrgKey:         input.OrgKey,
+		ProjectKey:     input.CloudKey,
+		ProjectVersion: projectVersion,
+	})
+	if err != nil {
+		logAPIWarn(e.Logger, "create-analysis handshake failed for the main branch; submitting without it", err,
+			"project", input.CloudKey)
+		return ""
+	}
+	e.Logger.Debug("analysis pre-created (main branch)",
+		"project", input.CloudKey, "analysisUuid", res.AnalysisUUID)
+	return res.AnalysisUUID
 }
 
 // buildBranchReport loads the extracted data for one branch, applies the
@@ -1009,12 +1043,13 @@ func buildBranchReport(ctx context.Context, e *Executor, input importBranchInput
 
 	projectVersion := resolveProjectVersion(e, input.ServerURL, input.ServerKey, input.Branch)
 
-	// For non-main branches, perform the SonarCloud "Create analysis" handshake.
-	// It anchors the branch row server-side and returns an analysis id that we
-	// stamp into the report metadata (analysis_uuid, field 19), so the CE binds
-	// this report to the pre-created branch. Without it, the CE accepts the
+	// Perform the SonarCloud "Create analysis" handshake. It returns an analysis
+	// id that we stamp into the report metadata (analysis_uuid, field 19). For a
+	// non-main branch it anchors the branch row server-side, so the CE binds
+	// this report to the pre-created branch; without it, the CE accepts the
 	// report (task SUCCESS) but never creates the branch. The main branch needs
-	// no handshake — its first analysis establishes it.
+	// it too, from its second analysis on; its handshake is best-effort and
+	// yields an empty id on failure (see preCreateMainAnalysis).
 	analysisUUID, err := preCreateBranchAnalysis(ctx, e, input, targetBranch, projectVersion)
 	if err != nil {
 		return nil, branchReportMeta{}, nil, err

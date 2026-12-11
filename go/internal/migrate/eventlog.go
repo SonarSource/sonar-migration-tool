@@ -179,7 +179,13 @@ func (h *eventHandler) WithGroup(name string) slog.Handler {
 // prefixing the key with the dotted group path when groups is non-empty.
 func flattenAttr(groups []string, a slog.Attr, m map[string]any) {
 	a.Value = a.Value.Resolve()
-	m[prefixGroups(groups, a.Key)] = a.Value.Any()
+	v := a.Value.Any()
+	// An error has no exported fields, so json.Marshal would write it as {}
+	// and run_events.jsonl would lose the one detail that explains a failure.
+	if err, ok := v.(error); ok {
+		v = err.Error()
+	}
+	m[prefixGroups(groups, a.Key)] = v
 }
 
 // prefixGroups joins the group path and the key with dots, e.g.

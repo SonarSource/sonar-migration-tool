@@ -1204,7 +1204,7 @@ func TestBuildSCProfileMapNoCloud(t *testing.T) {
 func newCEMockServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/analysis/analyses": // create-analysis handshake (non-main branches)
+		case "/analysis/analyses": // create-analysis handshake (every branch, main included)
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]any{
 				"id": "analysis-test-uuid", "branchId": "branch-uuid",
