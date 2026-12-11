@@ -64,7 +64,8 @@ type MetadataInput struct {
 	FileCountByExt      map[string]int32
 	// AnalysisUUID is the id returned by the SonarCloud "Create analysis"
 	// handshake; it binds this report to the pre-created analysis/branch row
-	// (metadata field 19). Empty for the main branch (no handshake needed).
+	// (metadata field 19). Set for every branch, main included; empty only when
+	// the main branch's best-effort handshake failed.
 	AnalysisUUID string
 }
 
