@@ -1043,12 +1043,13 @@ func buildBranchReport(ctx context.Context, e *Executor, input importBranchInput
 
 	projectVersion := resolveProjectVersion(e, input.ServerURL, input.ServerKey, input.Branch)
 
-	// For non-main branches, perform the SonarCloud "Create analysis" handshake.
-	// It anchors the branch row server-side and returns an analysis id that we
-	// stamp into the report metadata (analysis_uuid, field 19), so the CE binds
-	// this report to the pre-created branch. Without it, the CE accepts the
+	// Perform the SonarCloud "Create analysis" handshake. It returns an analysis
+	// id that we stamp into the report metadata (analysis_uuid, field 19). For a
+	// non-main branch it anchors the branch row server-side, so the CE binds
+	// this report to the pre-created branch; without it, the CE accepts the
 	// report (task SUCCESS) but never creates the branch. The main branch needs
-	// no handshake — its first analysis establishes it.
+	// it too, from its second analysis on; its handshake is best-effort and
+	// yields an empty id on failure (see preCreateMainAnalysis).
 	analysisUUID, err := preCreateBranchAnalysis(ctx, e, input, targetBranch, projectVersion)
 	if err != nil {
 		return nil, branchReportMeta{}, nil, err
