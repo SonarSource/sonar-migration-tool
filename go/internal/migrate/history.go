@@ -242,15 +242,7 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 	// #696 — a branch whose new code needs a baseline analysis replays it
 	// whether or not --migrate_history is on; every other branch has no
 	// baseline record and stays a no-op here.
-	baseline, hasBaseline := loadNewCodeBaseline(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
-	if hasBaseline && !baselineMatchesProjectNCD(e, bctx.ServerURL, bctx.ServerKey,
-		sourceMainBranch(e, bctx.ServerURL, bctx.ServerKey), baseline) {
-		// A per-branch override differing from the project-wide definition
-		// SonarQube Cloud will use: a second scan would serve nothing.
-		e.Logger.Debug("new code baseline not replayed: branch new code definition differs from the project-wide one",
-			"project", bctx.CloudKey, "branch", branch.Name, "ncd_type", baseline.NCDType)
-		hasBaseline = false
-	}
+	baseline, hasBaseline := loadReplayableBaseline(e, bctx, branch)
 	// Source SPECIFIC_ANALYSIS is set to "previous version" by setNewCodePeriods
 	// only on the promise that this baseline lands; undo that if it does not.
 	baselineLanded := false
@@ -318,6 +310,20 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 			return
 		}
 	}
+}
+
+// loadReplayableBaseline loads the branch's new code baseline and drops it when
+// the branch's own new code definition differs from the project-wide one
+// SonarQube Cloud will use: a second scan would serve nothing.
+func loadReplayableBaseline(e *Executor, bctx branchImportContext, branch branchInfo) (newCodeBaseline, bool) {
+	baseline, ok := loadNewCodeBaseline(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
+	if ok && !baselineMatchesProjectNCD(e, bctx.ServerURL, bctx.ServerKey,
+		sourceMainBranch(e, bctx.ServerURL, bctx.ServerKey), baseline) {
+		e.Logger.Debug("new code baseline not replayed: branch new code definition differs from the project-wide one",
+			"project", bctx.CloudKey, "branch", branch.Name, "ncd_type", baseline.NCDType)
+		return newCodeBaseline{}, false
+	}
+	return baseline, ok
 }
 
 // replayableHistory returns the points of snaps that migrateBranchHistory can

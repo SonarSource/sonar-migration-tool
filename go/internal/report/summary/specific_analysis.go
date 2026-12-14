@@ -240,18 +240,7 @@ func specificAnalysisBranchNames(def *projectNCD, known []string, mainBranch str
 		}
 		seen[main] = true
 	}
-	for branch, ncdType := range def.perBranch {
-		if ncdType == ncdTypeSpecificAnalysis && branch != mainBranch && ev.baselined[branch] {
-			seen[branch] = true
-		}
-	}
-	if projectType == ncdTypeSpecificAnalysis {
-		for _, branch := range known {
-			if _, own := def.perBranch[branch]; !own && branch != mainBranch && ev.baselined[branch] {
-				seen[branch] = true
-			}
-		}
-	}
+	addBaselinedBranches(seen, def, known, mainBranch, projectType, ev)
 	names := make([]string, 0, len(seen))
 	for branch := range seen {
 		if !ev.excluded[branch] {
@@ -260,6 +249,25 @@ func specificAnalysisBranchNames(def *projectNCD, known []string, mainBranch str
 	}
 	sort.Strings(names)
 	return names
+}
+
+// addBaselinedBranches adds the non-main branches that carry a baseline record
+// and whose effective definition is a specific analysis: their own override, or
+// the project-level type for a branch with no override of its own.
+func addBaselinedBranches(seen map[string]bool, def *projectNCD, known []string, mainBranch, projectType string, ev specificEvidence) {
+	for branch, ncdType := range def.perBranch {
+		if ncdType == ncdTypeSpecificAnalysis && branch != mainBranch && ev.baselined[branch] {
+			seen[branch] = true
+		}
+	}
+	if projectType != ncdTypeSpecificAnalysis {
+		return
+	}
+	for _, branch := range known {
+		if _, own := def.perBranch[branch]; !own && branch != mainBranch && ev.baselined[branch] {
+			seen[branch] = true
+		}
+	}
 }
 
 // specificAnalysisProjectBranches reads the branch names of every project from
