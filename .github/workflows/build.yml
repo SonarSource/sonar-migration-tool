@@ -32,6 +32,9 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
+      - name: Configure Go to resolve modules through Repox
+        if: env.SONAR_ANALYSIS_ENABLED == 'true'
+        uses: ./.github/actions/config-go
       - name: Run Go library tests with coverage
         working-directory: lib/sq-api-go
         run: go test ./... -coverprofile=coverage.out -count=1
@@ -131,6 +134,8 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
+      - name: Configure Go to resolve modules through Repox
+        uses: ./.github/actions/config-go
       - name: Build binary
         working-directory: go
         env:

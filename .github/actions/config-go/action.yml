@@ -1,0 +1,54 @@
+name: Config Go
+description: >-
+  Resolve Go modules through Repox (SonarSource's internal Artifactory) instead of the public
+  Go proxy. Follows the pattern of SonarSource/ci-github-actions config-npm / config-gradle:
+  read-only credentials come from Vault via OIDC, and GOPROXY is exported for the later steps.
+  Run it after actions/setup-go and before any `go` command.
+inputs:
+  artifactory-reader-role:
+    description: Suffix for the Artifactory reader role in Vault. Defaults to `public-reader` for public repositories and
+      `private-reader` for private ones.
+    default: ''
+  repox-url:
+    description: URL for Repox. Defaults to SaaS on GitHub-hosted runners and the production Edge on self-hosted runners.
+    default: ${{ runner.environment == 'github-hosted' && 'https://repox.jfrog.io' || 'https://repox.sonar.build' }}
+  go-repository:
+    description: Key of the Repox virtual repository that proxies Go modules.
+    default: sonarsource-go
+
+runs:
+  using: composite
+  steps:
+    - name: Select Artifactory reader role
+      shell: bash
+      env:
+        ARTIFACTORY_READER_ROLE: ${{ inputs.artifactory-reader-role != '' && inputs.artifactory-reader-role ||
+          (github.event.repository.visibility == 'public' && 'public-reader' || 'private-reader') }}
+      run: echo "ARTIFACTORY_READER_ROLE=${ARTIFACTORY_READER_ROLE}" >> "$GITHUB_ENV"
+
+    - uses: SonarSource/vault-action-wrapper@a7fa5fd4a4e4e0f2593f6137c0812cac196cf4ce # 3.7.0
+      id: artifactory
+      with:
+        # yamllint disable rule:line-length
+        url: ${{ contains(inputs.repox-url, '.dev.sonar.build') && 'https://vault.dev.sonar.build' || 'https://vault.sonar.build' }}
+        secrets: |
+          development/${{ contains(inputs.repox-url, 'jfrog.io') && 'artifactory' || (contains(inputs.repox-url, '.dev.sonar.build') && 'artifactory-edge-dev' || 'artifactory-edge-prod') }}/token/{REPO_OWNER_NAME_DASH}-${{ env.ARTIFACTORY_READER_ROLE }} username | ARTIFACTORY_USERNAME;
+          development/${{ contains(inputs.repox-url, 'jfrog.io') && 'artifactory' || (contains(inputs.repox-url, '.dev.sonar.build') && 'artifactory-edge-dev' || 'artifactory-edge-prod') }}/token/{REPO_OWNER_NAME_DASH}-${{ env.ARTIFACTORY_READER_ROLE }} access_token | ARTIFACTORY_ACCESS_TOKEN;
+        # yamllint enable rule:line-length
+
+    - name: Point GOPROXY at Repox
+      shell: bash
+      env:
+        REPOX_URL: ${{ inputs.repox-url }}
+        GO_REPOSITORY: ${{ inputs.go-repository }}
+        ARTIFACTORY_USERNAME: ${{ steps.artifactory.outputs.vault && fromJSON(steps.artifactory.outputs.vault).ARTIFACTORY_USERNAME || '' }}
+        ARTIFACTORY_ACCESS_TOKEN: ${{ steps.artifactory.outputs.vault && fromJSON(steps.artifactory.outputs.vault).ARTIFACTORY_ACCESS_TOKEN || '' }}
+      run: |
+        if [[ -z "$ARTIFACTORY_USERNAME" || -z "$ARTIFACTORY_ACCESS_TOKEN" ]]; then
+          echo "::error::No Repox credentials were returned by Vault; refusing to fall back to the public Go proxy."
+          exit 1
+        fi
+        echo "::add-mask::${ARTIFACTORY_ACCESS_TOKEN}"
+        host="${REPOX_URL#https://}"
+        # `direct` is deliberately not listed: every module must come through Repox.
+        echo "GOPROXY=https://${ARTIFACTORY_USERNAME}:${ARTIFACTORY_ACCESS_TOKEN}@${host}/artifactory/api/go/${GO_REPOSITORY}" >> "$GITHUB_ENV"
