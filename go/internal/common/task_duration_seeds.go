@@ -59,6 +59,7 @@ var SeedTaskDurations = map[string]time.Duration{
 	"getProjectHotspotsFull":      37 * time.Second,
 	"getProjectComponentTree":     31 * time.Second,
 	"getProjectVersions":          30 * time.Second,
+	"getNewCodeBaselines":         10 * time.Second,
 	"getProjectIssueTypes":        29 * time.Second,
 	"getProjectRecentIssueTypes":  22 * time.Second,
 	"getProjectMeasures":          21 * time.Second,
@@ -93,7 +94,54 @@ const SecondsPerHistoryPoint = 2.8
 //
 // Measured spread behind the fit: 1 project ~2.5s, 2 ~2.9s, 7 ~2.2s,
 // 15 ~4-21s.
-const SecondsPerProjectIssueSync = 0.572
+//
+// The rate is 1.4, not the fit's 0.572: three 147-project runs (2026-12)
+// spent ~3.5 min in syncIssueMetadata, about 1.4 s/project, which the
+// small-run fit under-sized by 2.5x and which showed as the percentage
+// jumping at the very end of the run. Replaying the four recorded #621
+// runs, 1.4 also lowers the mean ETA error on every one of them.
+const SecondsPerProjectIssueSync = 1.4
+
+// SecondsPerProjectTaskSeeds sizes the migrate tasks whose duration grows
+// with the number of projects in scope, in seconds per project. Their
+// SeedTaskDurations entries were mined on runs of 15 projects or fewer, so
+// at 80-150 projects they are 20-100x too small, and because they finish
+// first they also poison observedSpeedFactor: setProjectGroupPermissions
+// (seeded 3s, really 315s) drove the factor to its ceiling and inflated
+// importProjectData's estimate by 800s the moment it started.
+//
+// The rates come from seven real runs. The permission and settings tasks
+// are bound by the Cloud API rate limit, so they are reproducible: at 147
+// projects setProjectGroupPermissions took 313-315s in five of five runs
+// (2.1 s/project; 161-173s at 80 projects), setGlobalSettings 164-172s
+// (1.15 s/project), grantMigrationUserProjectPermissions 57-68s and
+// restoreProfiles 60-66s (0.4 s/project each). importProjectData is far
+// less reproducible (483s-1175s at 147 projects, 1449s-5016s at 80 on a
+// slow target); 6.5 s/project is a middle value for a healthy target.
+var SecondsPerProjectTaskSeeds = map[string]float64{
+	"importProjectData":                    6.5,
+	"setProjectGroupPermissions":           2.1,
+	"setGlobalSettings":                    1.15,
+	"grantMigrationUserProjectPermissions": 0.4,
+	"restoreProfiles":                      0.4,
+}
+
+// ProjectScaledTaskDuration returns name's expected duration for a run
+// with n projects in scope. ok is false, meaning "keep the seeded
+// constant", when name is not project-scaled, n <= 0, or the scaled value
+// would not exceed the constant, so a small run never seeds below its
+// seed.
+func ProjectScaledTaskDuration(name string, n int) (time.Duration, bool) {
+	rate, found := SecondsPerProjectTaskSeeds[name]
+	if !found || n <= 0 {
+		return 0, false
+	}
+	scaled := time.Duration(float64(n) * rate * float64(time.Second))
+	if scaled <= ExpectedTaskDuration(name) {
+		return 0, false
+	}
+	return scaled, true
+}
 
 // ExpectedTaskDuration returns the seeded expected duration for name, or
 // DefaultTaskDuration when name isn't explicitly seeded.

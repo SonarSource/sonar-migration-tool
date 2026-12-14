@@ -1,0 +1,690 @@
+plan	1	generateGateMappings
+plan	1	generateGroupMappings
+plan	1	generateOrganizationMappings
+plan	1	generatePortfolioMappings
+plan	1	generateProfileMappings
+plan	1	generateProjectMappings
+plan	1	generateTemplateMappings
+plan	2	compareBuiltInProfiles
+plan	2	createGates
+plan	2	createGroups
+plan	2	createMigrationGroups
+plan	2	createPermissionTemplates
+plan	2	createProfiles
+plan	2	createProjects
+plan	2	getEnterprises
+plan	2	getMigrationUser
+plan	2	getOrgBinding
+plan	2	getOrgRepos
+plan	2	setGlobalNewCodePeriod
+plan	2	setGlobalWebhooks
+plan	2	updateRuleDescriptions
+plan	2	updateRuleTags
+plan	3	addMigrationGroupToTemplates
+plan	3	addMigrationUserToMigrationGroups
+plan	3	analyzeProfileRules
+plan	3	createPortfolios
+plan	3	getGateConditions
+plan	3	getProfileBackups
+plan	3	getProjectIds
+plan	3	grantMigrationUserProjectPermissions
+plan	3	setDefaultTemplates
+plan	3	setGlobalSettings
+plan	3	setOrgGroupPermissions
+plan	3	setProfileGroupPermissions
+plan	3	setProfileParent
+plan	3	setTemplateGroupPermissions
+plan	4	addGateConditions
+plan	4	matchProjectRepos
+plan	4	restoreProfiles
+plan	4	setNewCodePeriods
+plan	4	setPortfolioProjects
+plan	4	setProjectGates
+plan	4	setProjectGroupPermissions
+plan	4	setProjectLinks
+plan	4	setProjectProfiles
+plan	4	setProjectSettings
+plan	4	setProjectSourceLink
+plan	4	setProjectTags
+plan	4	setProjectWebhooks
+plan	5	configurePortfolios
+plan	5	importProjectData
+plan	5	setDefaultGates
+plan	5	setDefaultProfiles
+plan	5	setProjectBinding
+plan	6	syncHotspotMetadata
+plan	6	syncIssueMetadata
+start	0	generateGateMappings
+start	0	generateGroupMappings
+start	0	generateOrganizationMappings
+start	0	generatePortfolioMappings
+start	0	generateProfileMappings
+start	0	generateProjectMappings
+start	0	generateTemplateMappings
+start	8	createMigrationGroups
+end	8	generateGateMappings
+end	8	generateGroupMappings
+end	8	generateOrganizationMappings
+end	8	generatePortfolioMappings
+end	8	generateProfileMappings
+end	8	generateProjectMappings
+end	8	generateTemplateMappings
+frac	8	createMigrationGroups	0/9
+start	9	compareBuiltInProfiles
+start	9	createGates
+start	9	createGroups
+start	9	createPermissionTemplates
+start	9	createProfiles
+frac	9	createGates	0/15
+frac	9	createPermissionTemplates	0/19
+frac	9	createGroups	0/81
+frac	9	createProfiles	0/66
+frac	9	compareBuiltInProfiles	0/181
+start	751	createProjects
+start	751	getEnterprises
+end	751	createMigrationGroups
+frac	751	createMigrationGroups	9/9
+frac	751	createProjects	0/147
+end	1751	getEnterprises
+frac	1913	compareBuiltInProfiles	20/181
+start	2290	getMigrationUser
+end	2290	createGroups
+frac	2290	createGroups	81/81
+frac	2322	compareBuiltInProfiles	40/181
+frac	2798	compareBuiltInProfiles	60/181
+start	3076	getOrgBinding
+frac	3076	getOrgBinding	0/9
+end	3290	getMigrationUser
+frac	3336	compareBuiltInProfiles	80/181
+start	3656	getOrgRepos
+frac	3656	getOrgRepos	0/9
+frac	3811	compareBuiltInProfiles	100/181
+end	3997	createPermissionTemplates
+frac	3997	createPermissionTemplates	19/19
+end	4076	getOrgBinding
+frac	4076	getOrgBinding	9/9
+end	4291	createGates
+frac	4291	createGates	15/15
+start	4292	setGlobalNewCodePeriod
+frac	4415	compareBuiltInProfiles	120/181
+end	4656	getOrgRepos
+frac	4656	getOrgRepos	9/9
+frac	4956	compareBuiltInProfiles	140/181
+frac	5009	createProfiles	14/66
+frac	5617	compareBuiltInProfiles	160/181
+frac	5751	createProjects	49/147
+start	5756	setGlobalWebhooks
+frac	5756	createProjects	50/147
+end	6514	setGlobalWebhooks
+start	6515	updateRuleDescriptions
+frac	6515	updateRuleDescriptions	0/8868
+end	7082	setGlobalNewCodePeriod
+start	7083	updateRuleTags
+frac	7083	updateRuleTags	0/8868
+frac	7962	updateRuleTags	1000/8868
+frac	7962	updateRuleDescriptions	1000/8868
+frac	7968	updateRuleTags	2000/8868
+frac	7969	updateRuleDescriptions	2000/8868
+frac	7973	updateRuleTags	3000/8868
+frac	7973	updateRuleDescriptions	3000/8868
+frac	7977	updateRuleTags	4000/8868
+frac	7977	updateRuleDescriptions	4000/8868
+frac	7981	updateRuleTags	5000/8868
+frac	7981	updateRuleDescriptions	5000/8868
+frac	7985	updateRuleTags	6000/8868
+frac	7986	updateRuleDescriptions	6000/8868
+frac	7990	updateRuleTags	7000/8868
+frac	7991	updateRuleDescriptions	7000/8868
+frac	7994	updateRuleTags	8000/8868
+frac	7995	updateRuleDescriptions	8000/8868
+frac	8044	compareBuiltInProfiles	180/181
+end	8087	compareBuiltInProfiles
+frac	8087	compareBuiltInProfiles	181/181
+end	8490	updateRuleTags
+frac	8490	updateRuleTags	8868/8868
+frac	8763	updateRuleDescriptions	8868/8868
+end	8764	updateRuleDescriptions
+frac	8764	updateRuleDescriptions	8868/8868
+frac	9300	createProjects	100/147
+logged	10001	2	465
+frac	10009	createProfiles	29/66
+end	11773	createProjects
+frac	11773	createProjects	147/147
+frac	15009	createProfiles	44/66
+logged	20001	4	476
+frac	20009	createProfiles	58/66
+start	22415	addMigrationUserToMigrationGroups
+start	22415	createPortfolios
+start	22415	getGateConditions
+start	22415	getProfileBackups
+start	22415	getProjectIds
+end	22415	createProfiles
+frac	22415	createProfiles	66/66
+frac	22415	addMigrationUserToMigrationGroups	0/9
+frac	22415	getGateConditions	0/15
+frac	22415	getProfileBackups	0/66
+frac	22415	getProjectIds	0/147
+frac	22415	createPortfolios	0/22
+start	22416	addMigrationGroupToTemplates
+start	22416	analyzeProfileRules
+frac	22416	addMigrationGroupToTemplates	0/19
+frac	22416	analyzeProfileRules	0/66
+frac	22434	getGateConditions	15/15
+frac	23005	getProfileBackups	66/66
+start	23006	grantMigrationUserProjectPermissions
+frac	23006	grantMigrationUserProjectPermissions	0/147
+end	23099	addMigrationUserToMigrationGroups
+frac	23099	addMigrationUserToMigrationGroups	9/9
+start	23100	setDefaultTemplates
+frac	23100	setDefaultTemplates	0/18
+end	23415	getGateConditions
+end	23415	getProfileBackups
+end	23415	getProjectIds
+frac	23415	getGateConditions	15/15
+frac	23415	getProfileBackups	66/66
+frac	23415	getProjectIds	147/147
+end	23478	analyzeProfileRules
+frac	23478	analyzeProfileRules	66/66
+start	23479	setGlobalSettings
+end	23612	setDefaultTemplates
+frac	23612	setDefaultTemplates	18/18
+start	23613	setOrgGroupPermissions
+frac	23613	setOrgGroupPermissions	0/13
+end	23624	createPortfolios
+frac	23624	createPortfolios	22/22
+start	23625	setProfileGroupPermissions
+frac	23625	setProfileGroupPermissions	0/1
+end	23881	setProfileGroupPermissions
+frac	23881	setProfileGroupPermissions	1/1
+start	23882	setProfileParent
+frac	23882	setProfileParent	0/38
+start	24003	setTemplateGroupPermissions
+end	24081	addMigrationGroupToTemplates
+frac	24081	addMigrationGroupToTemplates	19/19
+frac	26659	grantMigrationUserProjectPermissions	50/147
+end	27797	setTemplateGroupPermissions
+frac	28613	setOrgGroupPermissions	1/13
+frac	28882	setProfileParent	4/38
+logged	30001	5	482
+frac	31659	grantMigrationUserProjectPermissions	56/147
+frac	33613	setOrgGroupPermissions	3/13
+frac	33882	setProfileParent	9/38
+frac	36659	grantMigrationUserProjectPermissions	63/147
+frac	38613	setOrgGroupPermissions	5/13
+frac	38882	setProfileParent	13/38
+logged	40001	7	481
+frac	41659	grantMigrationUserProjectPermissions	70/147
+frac	43613	setOrgGroupPermissions	6/13
+frac	43882	setProfileParent	18/38
+frac	46659	grantMigrationUserProjectPermissions	77/147
+frac	48613	setOrgGroupPermissions	8/13
+frac	48882	setProfileParent	22/38
+logged	50001	9	481
+frac	51659	grantMigrationUserProjectPermissions	83/147
+frac	53613	setOrgGroupPermissions	10/13
+frac	53882	setProfileParent	27/38
+frac	56659	grantMigrationUserProjectPermissions	90/147
+frac	58613	setOrgGroupPermissions	12/13
+frac	58882	setProfileParent	31/38
+logged	60001	11	481
+end	61101	setOrgGroupPermissions
+frac	61101	setOrgGroupPermissions	13/13
+frac	61659	grantMigrationUserProjectPermissions	97/147
+frac	63519	grantMigrationUserProjectPermissions	100/147
+frac	63882	setProfileParent	36/38
+end	65868	setProfileParent
+frac	65868	setProfileParent	38/38
+frac	68519	grantMigrationUserProjectPermissions	114/147
+logged	70001	11	772
+frac	73519	grantMigrationUserProjectPermissions	128/147
+frac	78519	grantMigrationUserProjectPermissions	143/147
+end	79748	grantMigrationUserProjectPermissions
+frac	79748	grantMigrationUserProjectPermissions	147/147
+logged	80002	11	977
+logged	90001	11	977
+logged	100002	11	977
+logged	110002	11	977
+logged	120002	11	977
+logged	130002	11	977
+logged	140002	12	977
+logged	150002	13	977
+logged	160001	14	977
+logged	170001	14	977
+logged	180002	15	977
+start	187229	matchProjectRepos
+start	187229	setPortfolioProjects
+end	187229	setGlobalSettings
+start	187230	addGateConditions
+start	187230	restoreProfiles
+start	187230	setNewCodePeriods
+start	187230	setProjectGates
+frac	187230	addGateConditions	0/10
+frac	187230	setProjectGates	0/147
+frac	187230	setNewCodePeriods	0/172
+frac	187230	restoreProfiles	0/66
+start	187234	setProjectGroupPermissions
+frac	187234	setProjectGroupPermissions	0/2325
+start	187422	setProjectLinks
+frac	187422	setProjectLinks	0/75
+end	188229	matchProjectRepos
+end	188229	setPortfolioProjects
+logged	190002	15	1537
+frac	192230	addGateConditions	8/10
+frac	192230	setProjectGates	28/147
+frac	192230	setNewCodePeriods	47/172
+frac	192230	restoreProfiles	9/66
+frac	192234	setProjectGroupPermissions	21/2325
+frac	192422	setProjectLinks	15/75
+end	192812	addGateConditions
+frac	192812	addGateConditions	10/10
+start	192813	setProjectProfiles
+frac	192813	setProjectProfiles	0/4
+start	193129	setProjectSettings
+end	193129	setProjectProfiles
+frac	193129	setProjectProfiles	4/4
+frac	193129	setProjectSettings	0/19
+frac	197230	setProjectGates	56/147
+frac	197230	setNewCodePeriods	95/172
+frac	197230	restoreProfiles	18/66
+frac	197234	setProjectGroupPermissions	43/2325
+frac	197422	setProjectLinks	31/75
+frac	198129	setProjectSettings	9/19
+logged	200002	15	1492
+frac	202230	setProjectGates	85/147
+frac	202230	setNewCodePeriods	143/172
+frac	202230	restoreProfiles	28/66
+frac	202234	setProjectGroupPermissions	65/2325
+frac	202422	setProjectLinks	47/75
+frac	203014	setProjectSettings	19/19
+end	203017	setProjectSettings
+frac	203017	setProjectSettings	19/19
+start	203018	setProjectSourceLink
+frac	203018	setProjectSourceLink	0/147
+frac	203302	setProjectLinks	50/75
+frac	204846	setProjectGates	100/147
+end	205257	setNewCodePeriods
+frac	205257	setNewCodePeriods	172/172
+start	205258	setProjectTags
+frac	205258	setProjectTags	0/10
+start	205877	setProjectWebhooks
+end	205877	setProjectTags
+frac	205877	setProjectTags	10/10
+frac	205877	setProjectWebhooks	0/1
+end	206173	setProjectWebhooks
+frac	206173	setProjectWebhooks	1/1
+frac	206422	setProjectSourceLink	50/147
+end	206808	setProjectLinks
+frac	206808	setProjectLinks	75/75
+frac	207230	restoreProfiles	37/66
+frac	207234	setProjectGroupPermissions	86/2325
+end	209305	setProjectGates
+frac	209305	setProjectGates	147/147
+frac	209608	setProjectSourceLink	100/147
+logged	210002	15	1540
+frac	210226	setProjectGroupPermissions	100/2325
+end	211645	setProjectSourceLink
+frac	211645	setProjectSourceLink	147/147
+frac	212230	restoreProfiles	47/66
+frac	213557	restoreProfiles	50/66
+frac	215226	setProjectGroupPermissions	112/2325
+frac	218557	restoreProfiles	52/66
+logged	220002	15	1535
+frac	220226	setProjectGroupPermissions	125/2325
+frac	223557	restoreProfiles	54/66
+frac	225226	setProjectGroupPermissions	137/2325
+frac	228557	restoreProfiles	56/66
+logged	230002	15	1535
+frac	230226	setProjectGroupPermissions	150/2325
+frac	233557	restoreProfiles	58/66
+frac	235226	setProjectGroupPermissions	163/2325
+frac	238557	restoreProfiles	61/66
+logged	240002	15	1535
+frac	240226	setProjectGroupPermissions	175/2325
+frac	243557	restoreProfiles	63/66
+frac	245226	setProjectGroupPermissions	188/2325
+frac	248557	restoreProfiles	65/66
+end	249452	restoreProfiles
+frac	249452	restoreProfiles	66/66
+frac	249847	setProjectGroupPermissions	200/2325
+logged	250002	15	1719
+frac	254120	setProjectGroupPermissions	300/2325
+frac	259120	setProjectGroupPermissions	348/2325
+logged	260002	15	1719
+frac	264120	setProjectGroupPermissions	397/2325
+frac	264359	setProjectGroupPermissions	400/2325
+frac	269359	setProjectGroupPermissions	498/2325
+frac	269456	setProjectGroupPermissions	500/2325
+logged	270002	15	1719
+frac	274456	setProjectGroupPermissions	557/2325
+frac	278197	setProjectGroupPermissions	600/2325
+logged	280002	15	1719
+frac	283197	setProjectGroupPermissions	615/2325
+frac	288197	setProjectGroupPermissions	631/2325
+logged	290002	15	1719
+frac	293197	setProjectGroupPermissions	647/2325
+frac	298197	setProjectGroupPermissions	662/2325
+logged	300003	15	1719
+frac	303197	setProjectGroupPermissions	678/2325
+frac	308197	setProjectGroupPermissions	694/2325
+logged	310002	15	1719
+frac	310041	setProjectGroupPermissions	700/2325
+frac	315041	setProjectGroupPermissions	751/2325
+frac	319811	setProjectGroupPermissions	800/2325
+logged	320002	15	1719
+frac	324811	setProjectGroupPermissions	847/2325
+frac	329811	setProjectGroupPermissions	894/2325
+logged	330002	16	1719
+frac	330421	setProjectGroupPermissions	900/2325
+frac	335421	setProjectGroupPermissions	956/2325
+frac	339241	setProjectGroupPermissions	1000/2325
+logged	340002	16	1719
+frac	344241	setProjectGroupPermissions	1050/2325
+frac	349169	setProjectGroupPermissions	1100/2325
+logged	350002	16	1719
+frac	354169	setProjectGroupPermissions	1122/2325
+frac	359169	setProjectGroupPermissions	1145/2325
+logged	360003	17	1719
+frac	364169	setProjectGroupPermissions	1167/2325
+frac	369169	setProjectGroupPermissions	1190/2325
+logged	370002	17	1719
+frac	371287	setProjectGroupPermissions	1200/2325
+frac	376287	setProjectGroupPermissions	1241/2325
+logged	380003	18	1719
+frac	381287	setProjectGroupPermissions	1282/2325
+frac	383428	setProjectGroupPermissions	1300/2325
+frac	388428	setProjectGroupPermissions	1345/2325
+logged	390002	18	1719
+frac	393428	setProjectGroupPermissions	1391/2325
+frac	394399	setProjectGroupPermissions	1400/2325
+frac	399399	setProjectGroupPermissions	1444/2325
+logged	400003	18	1719
+frac	404399	setProjectGroupPermissions	1489/2325
+frac	405634	setProjectGroupPermissions	1500/2325
+logged	410003	19	1719
+frac	410634	setProjectGroupPermissions	1542/2325
+frac	415634	setProjectGroupPermissions	1585/2325
+frac	417343	setProjectGroupPermissions	1600/2325
+logged	420002	19	1719
+frac	422343	setProjectGroupPermissions	1635/2325
+frac	427343	setProjectGroupPermissions	1671/2325
+logged	430003	20	1719
+frac	431423	setProjectGroupPermissions	1700/2325
+frac	436423	setProjectGroupPermissions	1744/2325
+logged	440002	20	1719
+frac	441423	setProjectGroupPermissions	1788/2325
+frac	442731	setProjectGroupPermissions	1800/2325
+frac	447731	setProjectGroupPermissions	1837/2325
+logged	450003	20	1719
+frac	452731	setProjectGroupPermissions	1875/2325
+frac	455949	setProjectGroupPermissions	1900/2325
+logged	460003	21	1719
+frac	460949	setProjectGroupPermissions	1943/2325
+frac	465949	setProjectGroupPermissions	1986/2325
+frac	467488	setProjectGroupPermissions	2000/2325
+logged	470002	21	1719
+frac	472488	setProjectGroupPermissions	2043/2325
+frac	477488	setProjectGroupPermissions	2086/2325
+frac	479107	setProjectGroupPermissions	2100/2325
+logged	480002	21	1719
+frac	484107	setProjectGroupPermissions	2153/2325
+frac	488498	setProjectGroupPermissions	2200/2325
+logged	490004	22	1719
+frac	493498	setProjectGroupPermissions	2248/2325
+frac	498498	setProjectGroupPermissions	2296/2325
+frac	498869	setProjectGroupPermissions	2300/2325
+logged	500005	22	1719
+start	501886	setProjectBinding
+end	501886	setProjectGroupPermissions
+frac	501886	setProjectGroupPermissions	2325/2325
+frac	501886	setProjectBinding	0/17
+start	501888	setDefaultGates
+start	501888	setDefaultProfiles
+frac	501888	setDefaultGates	0/9
+frac	501888	setDefaultProfiles	0/63
+start	501889	configurePortfolios
+frac	501889	configurePortfolios	0/22
+start	501891	importProjectData
+frac	501891	importProjectData	0/147
+frac	501897	setProjectBinding	17/17
+end	502886	setProjectBinding
+frac	502886	setProjectBinding	17/17
+frac	504006	setDefaultGates	9/9
+end	504007	setDefaultGates
+frac	504007	setDefaultGates	9/9
+frac	505934	configurePortfolios	10/22
+frac	506888	setDefaultProfiles	48/63
+frac	506891	importProjectData	1/147
+end	508425	setDefaultProfiles
+frac	508425	setDefaultProfiles	63/63
+logged	510006	22	2521
+frac	510934	configurePortfolios	12/22
+frac	511891	importProjectData	2/147
+frac	515934	configurePortfolios	14/22
+frac	516891	importProjectData	3/147
+logged	520006	22	2511
+frac	520934	configurePortfolios	16/22
+frac	521891	importProjectData	5/147
+frac	525934	configurePortfolios	18/22
+frac	526891	importProjectData	6/147
+frac	528920	configurePortfolios	20/22
+end	529165	configurePortfolios
+frac	529165	configurePortfolios	22/22
+logged	530007	22	2534
+frac	531891	importProjectData	7/147
+frac	536891	importProjectData	9/147
+logged	540008	22	2524
+frac	541891	importProjectData	10/147
+frac	546891	importProjectData	11/147
+logged	550007	22	2514
+frac	551891	importProjectData	13/147
+frac	556891	importProjectData	14/147
+logged	560007	22	2504
+frac	561891	importProjectData	15/147
+frac	566891	importProjectData	16/147
+logged	570007	22	2494
+frac	571891	importProjectData	18/147
+frac	576891	importProjectData	19/147
+frac	578562	importProjectData	20/147
+logged	580008	22	2484
+frac	583562	importProjectData	22/147
+frac	588562	importProjectData	25/147
+logged	590007	22	2474
+frac	593562	importProjectData	28/147
+frac	598562	importProjectData	31/147
+logged	600007	22	2464
+frac	603562	importProjectData	33/147
+frac	608562	importProjectData	36/147
+logged	610008	22	2454
+frac	613562	importProjectData	39/147
+frac	614849	importProjectData	40/147
+frac	619849	importProjectData	42/147
+logged	620008	22	2444
+frac	624849	importProjectData	44/147
+frac	629849	importProjectData	46/147
+logged	630008	22	2434
+frac	634849	importProjectData	48/147
+frac	639849	importProjectData	50/147
+logged	640007	22	2424
+frac	644849	importProjectData	52/147
+frac	649849	importProjectData	54/147
+logged	650007	22	2414
+frac	654849	importProjectData	56/147
+frac	659849	importProjectData	58/147
+logged	660007	22	2404
+frac	662456	importProjectData	60/147
+frac	667456	importProjectData	62/147
+logged	670008	22	2394
+frac	672456	importProjectData	65/147
+frac	677456	importProjectData	68/147
+logged	680008	22	2384
+frac	682456	importProjectData	71/147
+frac	687456	importProjectData	73/147
+logged	690008	22	2374
+frac	692456	importProjectData	76/147
+frac	697456	importProjectData	79/147
+frac	698461	importProjectData	80/147
+logged	700008	22	2364
+frac	703461	importProjectData	82/147
+frac	708461	importProjectData	85/147
+logged	710008	23	2354
+frac	713461	importProjectData	88/147
+frac	718461	importProjectData	91/147
+logged	720008	23	2344
+frac	723461	importProjectData	93/147
+frac	728461	importProjectData	96/147
+logged	730008	23	2334
+frac	733461	importProjectData	99/147
+frac	734503	importProjectData	100/147
+frac	739503	importProjectData	103/147
+logged	740008	24	2324
+frac	744503	importProjectData	107/147
+frac	749503	importProjectData	111/147
+logged	750009	24	2314
+frac	754503	importProjectData	115/147
+frac	759503	importProjectData	118/147
+logged	760009	24	2304
+frac	761100	importProjectData	120/147
+frac	766100	importProjectData	121/147
+logged	770009	25	2294
+frac	771100	importProjectData	122/147
+frac	776100	importProjectData	123/147
+logged	780008	25	2284
+frac	781100	importProjectData	124/147
+frac	786100	importProjectData	125/147
+logged	790008	25	2274
+frac	791100	importProjectData	126/147
+frac	796100	importProjectData	127/147
+logged	800009	26	2264
+frac	801100	importProjectData	128/147
+frac	806100	importProjectData	129/147
+logged	810008	26	2254
+frac	811100	importProjectData	130/147
+frac	816100	importProjectData	131/147
+logged	820010	26	2244
+frac	821100	importProjectData	132/147
+frac	826100	importProjectData	133/147
+logged	830009	27	2234
+frac	831100	importProjectData	135/147
+frac	836100	importProjectData	136/147
+logged	840009	27	2224
+frac	841100	importProjectData	137/147
+frac	846100	importProjectData	138/147
+logged	850009	27	2214
+frac	851100	importProjectData	139/147
+frac	854000	importProjectData	140/147
+frac	859000	importProjectData	140/147
+logged	860009	28	2204
+frac	864000	importProjectData	140/147
+frac	869000	importProjectData	140/147
+logged	870010	28	2194
+frac	874000	importProjectData	141/147
+frac	879000	importProjectData	141/147
+logged	880009	28	2184
+frac	884000	importProjectData	141/147
+frac	889000	importProjectData	141/147
+logged	890009	29	2174
+frac	894000	importProjectData	142/147
+frac	899000	importProjectData	142/147
+logged	900008	29	2164
+frac	904000	importProjectData	142/147
+frac	909000	importProjectData	142/147
+logged	910009	29	2154
+frac	914000	importProjectData	143/147
+frac	919000	importProjectData	143/147
+logged	920009	30	2144
+frac	924000	importProjectData	143/147
+frac	929000	importProjectData	143/147
+logged	930010	30	2134
+frac	934000	importProjectData	144/147
+frac	939000	importProjectData	144/147
+logged	940010	30	2124
+frac	944000	importProjectData	144/147
+frac	949000	importProjectData	145/147
+logged	950010	30	2114
+frac	954000	importProjectData	145/147
+frac	959000	importProjectData	145/147
+logged	960010	31	2104
+frac	964000	importProjectData	145/147
+frac	969000	importProjectData	146/147
+logged	970009	31	2094
+frac	974000	importProjectData	146/147
+frac	979000	importProjectData	146/147
+logged	980010	31	2084
+frac	984000	importProjectData	146/147
+start	985300	syncHotspotMetadata
+end	985300	importProjectData
+frac	985300	importProjectData	147/147
+frac	985300	syncHotspotMetadata	0/147
+start	985302	syncIssueMetadata
+frac	985302	syncIssueMetadata	0/147
+end	986300	syncHotspotMetadata
+frac	986300	syncHotspotMetadata	147/147
+logged	990009	92	79
+frac	990302	syncIssueMetadata	3/147
+frac	995302	syncIssueMetadata	6/147
+logged	1000009	93	69
+frac	1000302	syncIssueMetadata	10/147
+frac	1005302	syncIssueMetadata	13/147
+logged	1010009	94	59
+frac	1010302	syncIssueMetadata	16/147
+frac	1015302	syncIssueMetadata	20/147
+logged	1020009	95	49
+frac	1020302	syncIssueMetadata	23/147
+frac	1025302	syncIssueMetadata	27/147
+logged	1030009	96	39
+frac	1030302	syncIssueMetadata	30/147
+frac	1035302	syncIssueMetadata	33/147
+logged	1040010	96	32
+frac	1040302	syncIssueMetadata	37/147
+frac	1045302	syncIssueMetadata	40/147
+logged	1050010	97	27
+frac	1050302	syncIssueMetadata	44/147
+frac	1055302	syncIssueMetadata	47/147
+logged	1060010	97	23
+frac	1060302	syncIssueMetadata	50/147
+frac	1065302	syncIssueMetadata	54/147
+logged	1070010	98	20
+frac	1070302	syncIssueMetadata	57/147
+frac	1075302	syncIssueMetadata	60/147
+logged	1080010	98	18
+frac	1080302	syncIssueMetadata	64/147
+frac	1085302	syncIssueMetadata	67/147
+logged	1090009	98	16
+frac	1090302	syncIssueMetadata	71/147
+frac	1095302	syncIssueMetadata	74/147
+logged	1100009	98	15
+frac	1100302	syncIssueMetadata	77/147
+frac	1105302	syncIssueMetadata	81/147
+logged	1110010	98	14
+frac	1110302	syncIssueMetadata	84/147
+frac	1115302	syncIssueMetadata	88/147
+logged	1120010	98	13
+frac	1120302	syncIssueMetadata	91/147
+frac	1125302	syncIssueMetadata	94/147
+logged	1130011	98	12
+frac	1130302	syncIssueMetadata	98/147
+frac	1135302	syncIssueMetadata	101/147
+logged	1140010	99	11
+frac	1140302	syncIssueMetadata	105/147
+frac	1145302	syncIssueMetadata	108/147
+logged	1150011	99	10
+frac	1150302	syncIssueMetadata	111/147
+frac	1155302	syncIssueMetadata	115/147
+logged	1160011	99	10
+frac	1160302	syncIssueMetadata	118/147
+frac	1165302	syncIssueMetadata	121/147
+logged	1170011	99	9
+frac	1170302	syncIssueMetadata	125/147
+frac	1175302	syncIssueMetadata	128/147
+logged	1180011	99	9
+frac	1180302	syncIssueMetadata	132/147
+frac	1185302	syncIssueMetadata	135/147
+logged	1190011	99	8
+frac	1190302	syncIssueMetadata	138/147
+frac	1195302	syncIssueMetadata	142/147
+logged	1200011	99	8
+frac	1200302	syncIssueMetadata	145/147
+end	1202246	syncIssueMetadata
+frac	1202246	syncIssueMetadata	147/147
+logged	1202246	100	0
+total	1202249

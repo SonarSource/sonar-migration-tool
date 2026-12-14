@@ -98,3 +98,19 @@ func TestSecondsPerProjectIssueSyncIsPlausible(t *testing.T) {
 			oneProject, ExpectedTaskDuration("syncIssueMetadata"))
 	}
 }
+
+func TestProjectScaledTaskDuration(t *testing.T) {
+	if _, ok := ProjectScaledTaskDuration("notScaled", 100); ok {
+		t.Error("an unlisted task must keep its seed")
+	}
+	if _, ok := ProjectScaledTaskDuration("setProjectGroupPermissions", 0); ok {
+		t.Error("no projects in scope must keep the seed")
+	}
+	if _, ok := ProjectScaledTaskDuration("setProjectGroupPermissions", 1); ok {
+		t.Error("a one-project run must not seed below the constant")
+	}
+	got, ok := ProjectScaledTaskDuration("setProjectGroupPermissions", 147)
+	if !ok || got < 300*time.Second || got > 320*time.Second {
+		t.Errorf("147 projects: got %v ok=%v, want ~309s (measured 313-315s)", got, ok)
+	}
+}

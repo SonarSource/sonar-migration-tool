@@ -700,8 +700,14 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 // already at its cognitive-complexity budget, so this seeding logic
 // carries its own rather than pushing that function over it.
 func seedProjectScaledIssueSyncDuration(e *Executor) {
-	if d, ok := scaledIssueSyncDuration(projectsInScope(e)); ok {
+	n := projectsInScope(e)
+	if d, ok := scaledIssueSyncDuration(n); ok {
 		e.Progress.SetExpectedDuration("syncIssueMetadata", d)
+	}
+	for name := range common.SecondsPerProjectTaskSeeds {
+		if d, ok := common.ProjectScaledTaskDuration(name, n); ok {
+			e.Progress.SetExpectedDuration(name, d)
+		}
 	}
 }
 

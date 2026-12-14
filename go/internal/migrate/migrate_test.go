@@ -71,9 +71,8 @@ func TestRunMigrateAcceptsValidBranchRegexp(t *testing.T) {
 // #597: scaledIssueSyncDuration must leave the seeded constant alone for
 // n <= 0 and for any n whose scaled value would not exceed it, and return
 // the scaled value only once it genuinely wins. The threshold below is
-// exact for today's constants (seed 3s, rate 0.572s/project): 5 projects
-// scale to 2.86s, which loses to the constant; 6 scale to 3.432s, which
-// wins. If either constant is re-mined, this test's expected values must
+// exact for today's constants (seed 3s, rate 1.4s/project): 2 projects
+// scale to 2.8s, which loses to the constant; 3 scale to 4.2s, which wins. If either constant is re-mined, this test's expected values must
 // move with it — that is the point of asserting the exact numbers rather
 // than only the ok/not-ok boundary.
 func TestScaledIssueSyncDuration(t *testing.T) {
@@ -87,8 +86,8 @@ func TestScaledIssueSyncDuration(t *testing.T) {
 		want   time.Duration
 	}{
 		{"no projects in scope", 0, false, 0},
-		{"scaled value at or below the seed loses", 5, false, 0},
-		{"scaled value above the seed wins", 6, true, time.Duration(6 * rate * float64(time.Second))},
+		{"scaled value at or below the seed loses", 2, false, 0},
+		{"scaled value above the seed wins", 3, true, time.Duration(3 * rate * float64(time.Second))},
 		{"a large run scales proportionally", 100, true, time.Duration(100 * rate * float64(time.Second))},
 	}
 	for _, c := range cases {
@@ -109,11 +108,11 @@ func TestScaledIssueSyncDuration(t *testing.T) {
 	// Sanity-check the exact boundary assumed above still holds against
 	// the live constants, so this test fails loudly — rather than
 	// silently testing the wrong n — if either constant moves.
-	if scaled := time.Duration(5 * rate * float64(time.Second)); scaled > seed {
-		t.Fatalf("assumption broken: 5 projects (%v) now exceeds the seed (%v); update this test's n values", scaled, seed)
+	if scaled := time.Duration(2 * rate * float64(time.Second)); scaled > seed {
+		t.Fatalf("assumption broken: 2 projects (%v) now exceeds the seed (%v); update this test's n values", scaled, seed)
 	}
-	if scaled := time.Duration(6 * rate * float64(time.Second)); scaled <= seed {
-		t.Fatalf("assumption broken: 6 projects (%v) no longer exceeds the seed (%v); update this test's n values", scaled, seed)
+	if scaled := time.Duration(3 * rate * float64(time.Second)); scaled <= seed {
+		t.Fatalf("assumption broken: 3 projects (%v) no longer exceeds the seed (%v); update this test's n values", scaled, seed)
 	}
 }
 

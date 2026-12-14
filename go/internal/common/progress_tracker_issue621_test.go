@@ -121,6 +121,11 @@ func replayTimeline(t *testing.T, tl timeline, interval time.Duration, projects 
 	if scaled := time.Duration(float64(projects) * SecondsPerProjectIssueSync * float64(time.Second)); scaled > ExpectedTaskDuration("syncIssueMetadata") {
 		tr.SetExpectedDuration("syncIssueMetadata", scaled)
 	}
+	for name := range SecondsPerProjectTaskSeeds {
+		if d, ok := ProjectScaledTaskDuration(name, projects); ok {
+			tr.SetExpectedDuration(name, d)
+		}
+	}
 
 	loggers := map[string]*ProgressLogger{}
 	total := time.Duration(tl.totalMs) * time.Millisecond
@@ -235,6 +240,13 @@ type linearBounds struct {
 // 32-34 minute runs, 15 points off).
 var normalRun = linearBounds{etaShare: 0.15, pctError: 10}
 
+// project147Run is the bar for the 147-project runs. The remaining error
+// there is the project-data import's own duration (484s-1175s against a
+// 955s estimate), which nothing measured earlier predicts, so the bound is
+// looser than normalRun's; before the per-project task sizing these runs
+// scored 1065-1259s ETA error (97% of the run) and 18-24 points.
+var project147Run = linearBounds{etaShare: 0.40, pctError: 16}
+
 // assertCloseToLinear holds a replay to #621's ask. On top of b, the ETA
 // must never rise by more than 5% of the run's length in one tick: a seed
 // corrected by what the run has measured may move it once, but the code
@@ -277,6 +289,12 @@ var issue621Replays = []struct {
 	{"live-run1", "testdata/issue621_live_run1_timeline.tsv", 80, normalRun},
 	{"live-run2-slow-target", "testdata/issue621_live_run2_timeline.tsv", 80, linearBounds{}},
 	{"live-run3-slower-target", "testdata/issue621_live_run3_timeline.tsv", 80, linearBounds{}},
+	// 147-project runs of 2026-12-11/14 (no history + issue sync; history +
+	// issue sync; history without issue sync; history on a slow target).
+	{"p147-sync", "testdata/migrate147_issue_sync_147_timeline.tsv", 147, project147Run},
+	{"p147-history-sync", "testdata/migrate147_history_sync_147_timeline.tsv", 147, project147Run},
+	{"p147-history-nosync", "testdata/migrate147_history_nosync_147_timeline.tsv", 147, project147Run},
+	{"p147-history-slow-target", "testdata/migrate147_history_slow_147_timeline.tsv", 147, linearBounds{}},
 }
 
 // TestTrackerIssue621ReplayIsCloseToLinear replays each run and holds the
