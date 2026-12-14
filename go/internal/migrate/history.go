@@ -247,8 +247,7 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 	// only on the promise that this baseline lands; undo that if it does not.
 	baselineLanded := false
 	if hasBaseline && baseline.NCDType == ncdTypeSpecificAnalysis && branch.IsMain {
-		existing := bctx.TargetAnalysisDates[targetBranch]
-		baselineLanded = !existing.IsZero() && !existing.Before(baseline.Snapshot.Date) // already on target
+		baselineLanded = baselineAlreadyOnTarget(bctx, targetBranch, baseline)
 		defer func() {
 			if !baselineLanded {
 				revertSpecificAnalysisNCD(ctx, e, bctx)
@@ -310,6 +309,13 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 			return
 		}
 	}
+}
+
+// baselineAlreadyOnTarget reports whether the target branch already holds an
+// analysis at or after the baseline's date, so it needs no replay.
+func baselineAlreadyOnTarget(bctx branchImportContext, targetBranch string, baseline newCodeBaseline) bool {
+	existing := bctx.TargetAnalysisDates[targetBranch]
+	return !existing.IsZero() && !existing.Before(baseline.Snapshot.Date)
 }
 
 // loadReplayableBaseline loads the branch's new code baseline and drops it when
