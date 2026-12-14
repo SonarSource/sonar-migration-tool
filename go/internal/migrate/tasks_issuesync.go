@@ -766,6 +766,7 @@ func syncProjectIssues(ctx context.Context, e *Executor, input syncIssuesInput) 
 	// nestedSyncLoopConcurrency.
 	runProjectSyncLoopBounded(ctx, e, actionable, label, 20, nestedSyncLoopConcurrency,
 		func(gctx context.Context, src matchableIssue) {
+			defer e.countIssueSynced()
 			outcome := resolveAndSyncIssue(gctx, e, input.CloudKey, input.OrgKey, baseURL, input.ServerKey, src, input.Counter)
 			switch outcome {
 			case syncOutcomeSynced:

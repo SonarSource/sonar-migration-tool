@@ -461,6 +461,12 @@ type Executor struct {
 	// --migrate_history is on. It is what the overall ETA is built on for
 	// that import. Nil when there is nothing to push; use countAnalysisPushed.
 	AnalysisProgress *common.ProgressLogger
+	// IssueSyncProgress and HotspotSyncProgress count the issues and
+	// hotspots the final metadata sync works through (#718). Nil when the
+	// sync is not in the plan or has nothing to do; use countIssueSynced and
+	// countHotspotSynced.
+	IssueSyncProgress   *common.ProgressLogger
+	HotspotSyncProgress *common.ProgressLogger
 
 	// MaxIssueComments — see MigrateConfig.MaxIssueComments (#571).
 	MaxIssueComments int
@@ -665,6 +671,7 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 	// already-extracted data, so it is registered before a task starts. Left
 	// unregistered when there is nothing to push.
 	registerAnalysisProgress(executor)
+	registerIssueSyncProgress(executor, phases)
 
 	seedProjectScaledIssueSyncDuration(executor)
 
