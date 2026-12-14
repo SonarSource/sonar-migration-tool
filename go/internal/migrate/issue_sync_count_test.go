@@ -32,13 +32,15 @@ func TestHotspotCountsAsWork(t *testing.T) {
 func TestCountSyncItems(t *testing.T) {
 	e := &Executor{}
 	e.countIssueSynced()
-	e.countHotspotSynced() // nothing registered: must not panic
+	e.countHotspotSynced(hotspotCategoryEligible) // nothing registered: must not panic
 
 	e.IssueSyncProgress = common.NewProgressLogger(nil, syncIssueItemsTask, 4)
 	e.HotspotSyncProgress = common.NewProgressLogger(nil, syncHotspotItemsTask, 4)
 	e.countIssueSynced()
 	e.countIssueSynced()
-	e.countHotspotSynced()
+	e.countHotspotSynced(hotspotCategoryEligible)
+	e.FastSync = true
+	e.countHotspotSynced(hotspotCategoryExcluded) // never counted as work under fast sync
 	if d, n := e.IssueSyncProgress.Counts(); d != 2 || n != 4 {
 		t.Errorf("issues = %d/%d, want 2/4", d, n)
 	}

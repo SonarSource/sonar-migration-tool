@@ -75,15 +75,16 @@ func hotspotCountsAsWork(e *Executor, cat hotspotSyncCategory) bool {
 }
 
 // countIssueSynced and countHotspotSynced retire one item from the sync work
-// the ETA counts, whatever its outcome (#718). Safe when nothing is registered.
+// the ETA counts, whatever its outcome (#718). Safe when nothing is registered;
+// countHotspotSynced ignores a hotspot that was never counted as work.
 func (e *Executor) countIssueSynced() {
 	if e.IssueSyncProgress != nil {
 		e.IssueSyncProgress.Increment()
 	}
 }
 
-func (e *Executor) countHotspotSynced() {
-	if e.HotspotSyncProgress != nil {
+func (e *Executor) countHotspotSynced(cat hotspotSyncCategory) {
+	if e.HotspotSyncProgress != nil && hotspotCountsAsWork(e, cat) {
 		e.HotspotSyncProgress.Increment()
 	}
 }
