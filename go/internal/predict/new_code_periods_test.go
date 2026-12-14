@@ -18,7 +18,7 @@ func TestNCDOverrideRecord(t *testing.T) {
 	seenFallback := map[string]bool{}
 	seenBranch := map[string]bool{}
 	rec := func(data string, slbHint bool) map[string]any {
-		return ncdOverrideRecord(json.RawMessage(data), "cloud", slbHint, seenFallback, seenBranch)
+		return ncdOverrideRecord(json.RawMessage(data), "cloud", slbHint, ncdContext{}, seenFallback, seenBranch)
 	}
 
 	// A project-level type SonarQube Cloud supports needs no record.
@@ -105,12 +105,32 @@ func TestSynthesizeSetNewCodePeriods(t *testing.T) {
 	}
 }
 
-// #696 — a project-level specific-analysis new code is approximated with two
-// analyses rather than replaced by the org default, so it must not produce the
-// ncd_fallback record that routes the project to Partial.
-func TestNCDOverrideRecordSpecificAnalysisIsNotAFallback(t *testing.T) {
-	got := ncdOverrideRecord(json.RawMessage(`{"type":"SPECIFIC_ANALYSIS"}`), "cloud", false, map[string]bool{}, map[string]bool{})
-	if got != nil {
-		t.Errorf("SPECIFIC_ANALYSIS must not be an org-default fallback, got %v", got)
+// #696 — a specific-analysis new code with an available baseline is
+// approximated with two analyses (no fallback record); without one it falls
+// back to the org default like any unsupported type.
+func TestNCDOverrideRecordSpecificAnalysis(t *testing.T) {
+	data := json.RawMessage(`{"type":"SPECIFIC_ANALYSIS"}`)
+	with := ncdContext{baselines: specificBaselines{"cloud": {"master": true}}, mainByKey: map[string]string{"cloud": "master"}}
+	got := ncdOverrideRecord(data, "cloud", false, with, map[string]bool{}, map[string]bool{})
+	if got == nil || got["ncd_specific_analysis"] != true || got["ncd_fallback"] != nil {
+		t.Errorf("baseline available: got %v", got)
+	}
+	got = ncdOverrideRecord(data, "cloud", false, ncdContext{}, map[string]bool{}, map[string]bool{})
+	if got == nil || got["ncd_fallback"] != true || got["ncd_specific_analysis"] != nil {
+		t.Errorf("baseline missing must fall back to the org default, got %v", got)
+	}
+}
+
+// #696 — a non-main branch with its own specific analysis and a migrated
+// baseline is not a per-branch override; without a baseline it still is.
+func TestNCDOverrideRecordBranchSpecificAnalysis(t *testing.T) {
+	data := json.RawMessage(`{"branchKey":"rel","type":"SPECIFIC_ANALYSIS"}`)
+	with := ncdContext{baselines: specificBaselines{"cloud": {"rel": true}}}
+	if got := ncdOverrideRecord(data, "cloud", false, with, map[string]bool{}, map[string]bool{}); got != nil {
+		t.Errorf("baselined branch override must not flag the project, got %v", got)
+	}
+	got := ncdOverrideRecord(data, "cloud", false, ncdContext{}, map[string]bool{}, map[string]bool{})
+	if got == nil || got["ncd_branch_override"] != true || got["source_ncd_type"] != "SPECIFIC_ANALYSIS" {
+		t.Errorf("unbaselined branch override must be flagged, got %v", got)
 	}
 }

@@ -325,13 +325,22 @@ and one `/api/measures/search_history` call. Branches on other new code types
 cost nothing extra.
 
 **Specific analysis.** SonarQube Cloud has no "specific analysis" new code
-definition. A branch using one is migrated with the same two analyses — one at
-the chosen analysis, one for the latest — and the project's new code is set to
-previous version on SonarQube Cloud. If the chosen analysis shares the latest
-analysis's project version, the baseline is stamped with a distinct version so
-SonarQube Cloud can tell them apart. The predictive and migration reports list
-the affected projects and branches as **not supported**, and each project is
-rated **Near Full Migration**.
+definition. When the chosen analysis still exists on the source (the
+`getNewCodeBaselines` record is present), the branch is migrated with the same
+two analyses — one at the chosen analysis, one for the latest — and the
+project's new code is set to **previous version** on SonarQube Cloud. If the
+chosen analysis shares the latest analysis's project version, the baseline is
+stamped with a distinct version so SonarQube Cloud can tell them apart. Such a
+project is rated **Near Full Migration** (never Partial for this alone), and the
+predictive and migration reports list the affected projects and branches. A
+non-main branch with its own specific analysis and a baseline is handled the
+same way and is not counted as a dropped per-branch new code definition.
+
+When the chosen analysis is no longer available (purged), there is no baseline
+and no second analysis: the project falls back to the SonarQube Cloud
+organization default, like a reference-branch new code, and is rated **Partial**.
+Branches that are not migrated (no data, or over the branch limit) are not
+listed.
 
 ### Project history migration (`--migrate_history`) — PoC
 <!-- updated: 2026-10-05_00:00:00 -->

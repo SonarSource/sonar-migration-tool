@@ -765,6 +765,9 @@ func runSetNewCodePeriods(ctx context.Context, e *Executor) error {
 		key := extractField(p, "key")
 		main := extractField(p, "main_branch")
 		if main == "" {
+			main = sourceMainBranch(e, serverURL, key)
+		}
+		if main == "" {
 			main = "master"
 		}
 		projectKeyMap[serverURL+key] = projectInfo{
@@ -823,7 +826,11 @@ func runSetNewCodePeriods(ctx context.Context, e *Executor) error {
 				// #696 — the baseline analysis is replayed on the target, so
 				// "previous version" reproduces the source's new code. Without
 				// a baseline record, fall through to the org default below.
-				if baseline, ok := loadNewCodeBaseline(e, item.ServerURL, projectKey, info.mainBranch); ok {
+				// It must also be able to land: a baseline the main branch's
+				// regular import would drop (dated at or after its last
+				// analysis) leaves "previous version" without a reference.
+				if baseline, ok := loadNewCodeBaseline(e, item.ServerURL, projectKey, info.mainBranch); ok &&
+					baselineReplayableOnMain(e, item.ServerURL, projectKey, baseline) {
 					applySpecificAnalysisBaseline(ctx, e, counter, pm, item.Data, baseline, w)
 					return nil
 				}

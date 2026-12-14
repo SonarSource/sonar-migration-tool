@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
-	"sort"
 	"time"
 )
 
@@ -181,8 +180,7 @@ func listHistoricalAnalyses(ctx context.Context, e *Executor, projectKey, branch
 			Key:            extractField(item, "key"),
 		})
 	}
-	sort.Slice(points, func(i, j int) bool { return points[i].Date.Before(points[j].Date) })
-	return points, nil
+	return sortedHistoryPoints(points), nil
 }
 
 // selectBoundedHistoryPoints applies the #554 bounding rules to a

@@ -4,7 +4,11 @@
 
 package migrate
 
-import "sort"
+import (
+	"context"
+	"sort"
+	"strings"
+)
 
 // #696 — new-code metrics on SonarQube Cloud are computed against a baseline
 // analysis, so a branch whose new code is defined by "previous version" (or by
@@ -73,11 +77,77 @@ func loadNewCodeBaseline(e *Executor, serverURL, serverKey, branch string) (newC
 	return newCodeBaseline{}, false
 }
 
-// hasNewCodeBaseline reports whether extract recorded a baseline for the
-// project+branch.
-func hasNewCodeBaseline(e *Executor, serverURL, serverKey, branch string) bool {
-	_, ok := loadNewCodeBaseline(e, serverURL, serverKey, branch)
-	return ok
+// sourceMainBranch returns the name of the source project's main branch as
+// getBranches recorded it, or "" when extract has no main-branch record.
+func sourceMainBranch(e *Executor, serverURL, serverKey string) string {
+	for _, b := range collectBranchInfo(e, serverURL, serverKey) {
+		if b.IsMain {
+			return b.Name
+		}
+	}
+	return ""
+}
+
+// projectNCDType returns the upper-case type of the new code definition
+// SonarQube Cloud will use project-wide: the main branch's record, else the
+// project-level one, else the instance-wide default. "" when extract holds none.
+func projectNCDType(e *Executor, serverURL, serverKey, mainBranch string) string {
+	scope := extractScope{ServerURL: serverURL, ProjectKey: serverKey}
+	projectLevel, mainLevel := "", ""
+	for item := range scopedExtractItems(e, "getNewCodePeriods", scope) {
+		t := strings.ToUpper(extractField(item.Data, "type"))
+		switch branch := extractField(item.Data, "branchKey"); {
+		case branch == "":
+			projectLevel = t
+		case branch == mainBranch:
+			mainLevel = t
+		}
+	}
+	if mainLevel != "" {
+		return mainLevel
+	}
+	if projectLevel != "" {
+		return projectLevel
+	}
+	if items, err := readExtractItems(e, "getGlobalNewCodePeriod"); err == nil && len(items) > 0 {
+		return strings.ToUpper(extractField(items[0].Data, "type"))
+	}
+	return ""
+}
+
+// baselineMatchesProjectNCD reports whether a baseline serves the new code
+// definition SonarQube Cloud will actually apply. Cloud has one new code
+// definition per project, so a branch whose own source definition differs from
+// the project-wide one (a per-branch override, #134) gets none of the benefit
+// of a second scan. A specific analysis is applied as "previous version", so
+// the two compare as equal. Unknown project definition counts as a match.
+func baselineMatchesProjectNCD(e *Executor, serverURL, serverKey, mainBranch string, base newCodeBaseline) bool {
+	projectType := projectNCDType(e, serverURL, serverKey, mainBranch)
+	if projectType == "" {
+		return true
+	}
+	return normalizeNCDType(projectType) == normalizeNCDType(base.NCDType)
+}
+
+func normalizeNCDType(t string) string {
+	if t == ncdTypeSpecificAnalysis {
+		return "PREVIOUS_VERSION"
+	}
+	return t
+}
+
+// baselineReplayableOnMain predicts, from the extract alone, whether the main
+// branch's regular import leaves room for the baseline: replayableHistory
+// drops a point dated at or after the branch's last-analysis date. (A target
+// that already holds the baseline, or a runtime submission failure, cannot be
+// known here; migrateBranchHistory handles those.)
+func baselineReplayableOnMain(e *Executor, serverURL, serverKey string, base newCodeBaseline) bool {
+	for _, b := range collectBranchInfo(e, serverURL, serverKey) {
+		if b.IsMain {
+			return b.LastAnalysisDate.IsZero() || base.Snapshot.Date.Before(b.LastAnalysisDate)
+		}
+	}
+	return true
 }
 
 // stampBaselineVersion returns the project version the baseline snapshot of a
@@ -91,6 +161,10 @@ func hasNewCodeBaseline(e *Executor, serverURL, serverKey, branch string) bool {
 func stampBaselineVersion(baselineVersion, latestVersion string) string {
 	if baselineVersion != latestVersion {
 		return baselineVersion
+	}
+	if baselineVersion == "" {
+		// No source version at all: avoid a bare "-ncp-baseline".
+		return strings.TrimPrefix(baselineVersionSuffix, "-")
 	}
 	return baselineVersion + baselineVersionSuffix
 }
@@ -130,4 +204,25 @@ func countedSnapshots(snaps []historySnapshot) int {
 		}
 	}
 	return n
+}
+
+// revertSpecificAnalysisNCD puts a project whose source new code is a specific
+// analysis back on the org-default definition when its baseline analysis could
+// not be replayed (submission failed, no usable quality profile, ...):
+// "previous version" would have no reference there. Best-effort; failures are
+// logged. The setNewCodePeriods sidecar marker is not rewritten.
+func revertSpecificAnalysisNCD(ctx context.Context, e *Executor, bctx branchImportContext) {
+	if e.Cloud == nil || e.Cloud.Settings == nil {
+		return
+	}
+	orgType, orgValue := projectScopeOrgDefaultNCD(e)
+	e.Logger.Warn("new code baseline analysis was not replayed: reverting the project's new code definition to the org default",
+		"project", bctx.CloudKey, "org_default_type", orgType)
+	if err := e.Cloud.Settings.Set(ctx, bctx.CloudKey, settingLeakPeriod, orgValue, ""); err != nil {
+		logAPIWarn(e.Logger, "reverting new code value failed", err, "project", bctx.CloudKey)
+		return
+	}
+	if err := e.Cloud.Settings.Set(ctx, bctx.CloudKey, settingLeakPeriodType, orgType, ""); err != nil {
+		logAPIWarn(e.Logger, "reverting new code type failed", err, "project", bctx.CloudKey)
+	}
 }

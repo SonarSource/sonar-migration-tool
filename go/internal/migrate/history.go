@@ -243,6 +243,26 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 	// whether or not --migrate_history is on; every other branch has no
 	// baseline record and stays a no-op here.
 	baseline, hasBaseline := loadNewCodeBaseline(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
+	if hasBaseline && !baselineMatchesProjectNCD(e, bctx.ServerURL, bctx.ServerKey,
+		sourceMainBranch(e, bctx.ServerURL, bctx.ServerKey), baseline) {
+		// A per-branch override differing from the project-wide definition
+		// SonarQube Cloud will use: a second scan would serve nothing.
+		e.Logger.Debug("new code baseline not replayed: branch new code definition differs from the project-wide one",
+			"project", bctx.CloudKey, "branch", branch.Name, "ncd_type", baseline.NCDType)
+		hasBaseline = false
+	}
+	// Source SPECIFIC_ANALYSIS is set to "previous version" by setNewCodePeriods
+	// only on the promise that this baseline lands; undo that if it does not.
+	baselineLanded := false
+	if hasBaseline && baseline.NCDType == ncdTypeSpecificAnalysis && branch.IsMain {
+		existing := bctx.TargetAnalysisDates[targetBranch]
+		baselineLanded = !existing.IsZero() && !existing.Before(baseline.Snapshot.Date) // already on target
+		defer func() {
+			if !baselineLanded {
+				revertSpecificAnalysisNCD(ctx, e, bctx)
+			}
+		}()
+	}
 	snapshots := dropUnreplayableHistory(e, bctx, branch, targetBranch,
 		withNewCodeBaseline(extracted, baseline, hasBaseline))
 	// Nothing left to replay: no history was extracted for this branch, or
@@ -271,6 +291,9 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 
 	for i, snap := range snapshots {
 		err := submitHistoricalSnapshot(ctx, e, bctx, branch, targetBranch, snap, placeholder)
+		if err == nil && hasBaseline && snap.Date.Equal(baseline.Snapshot.Date) {
+			baselineLanded = true
+		}
 		// Count this point toward the run-wide ETA (#564) whether it
 		// succeeded or not — either way the wall-clock time was spent.
 		// A branch that stops early below leaves its remaining points
