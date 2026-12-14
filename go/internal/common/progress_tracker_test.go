@@ -652,3 +652,62 @@ func TestTrackerETAGrowsWhenTheRunIsSlowerThanSeeded(t *testing.T) {
 		t.Errorf("slow run eta = %v, on-seed run eta = %v — a run measured slower than its seeds must credit in-flight work more slowly, and so report a longer ETA", slow, onSeed)
 	}
 }
+
+// TestTrackerWorkPlanBeforeAnyUnitCompletes: until the first unit is done the
+// estimate is the prior, units x seconds-each divided by how many run at once
+// (#718) — not the seeded duration.
+func TestTrackerWorkPlanBeforeAnyUnitCompletes(t *testing.T) {
+	tr, advance := virtualTracker([][]string{{"import"}}, fixedDuration(5*time.Second))
+	registerPartial(tr, "import", 0, 100)
+	tr.SetWorkPlan("import", 10, func() int { return 4 })
+
+	if _, eta, _ := tr.snapshot(); eta != 250*time.Second {
+		t.Errorf("unstarted: eta = %v, want 250s (100 units x 10s / 4)", eta)
+	}
+	tr.MarkTaskStarted("import")
+	advance(30 * time.Second)
+	if _, eta, _ := tr.snapshot(); eta != 250*time.Second {
+		t.Errorf("started, none done: eta = %v, want the prior 250s", eta)
+	}
+}
+
+// TestTrackerWorkPlanLearnsTheMeasuredRate: once units complete, the unit time
+// moves from the prior toward what this run measured (#718), so a target
+// twice as slow as the prior stretches the ETA and a faster one shrinks it.
+func TestTrackerWorkPlanLearnsTheMeasuredRate(t *testing.T) {
+	eta := func(elapsed time.Duration, done int) time.Duration {
+		tr, advance := virtualTracker([][]string{{"import"}}, fixedDuration(5*time.Second))
+		registerPartial(tr, "import", done, 100)
+		tr.SetWorkPlan("import", 10, nil)
+		tr.MarkTaskStarted("import")
+		advance(elapsed)
+		_, e, _ := tr.snapshot()
+		return e
+	}
+	prior := eta(0, 0)
+	if slow := eta(600*time.Second, 20); slow <= eta(100*time.Second, 20) {
+		t.Errorf("a run taking 30s per unit must project longer than one taking 5s: slow=%v", slow)
+	}
+	if fast := eta(20*time.Second, 20); fast >= prior {
+		t.Errorf("a run taking 1s per unit must project below the prior %v, got %v", prior, fast)
+	}
+}
+
+// TestTrackerWorkPlanFinishedAndUnplanned: every unit done leaves nothing, and
+// a plan with no counted units or no registered logger falls back to the seed.
+func TestTrackerWorkPlanFinishedAndUnplanned(t *testing.T) {
+	tr, _ := virtualTracker([][]string{{"import"}}, fixedDuration(42*time.Second))
+	registerPartial(tr, "import", 10, 10)
+	tr.SetWorkPlan("import", 10, nil)
+	if _, eta, _ := tr.snapshot(); eta != 0 {
+		t.Errorf("all units done: eta = %v, want 0", eta)
+	}
+
+	tr2, _ := virtualTracker([][]string{{"import"}}, fixedDuration(42*time.Second))
+	tr2.SetWorkPlan("import", 10, nil) // planned, but no logger registered
+	if _, eta, _ := tr2.snapshot(); eta != 42*time.Second {
+		t.Errorf("no counted units: eta = %v, want the 42s seed", eta)
+	}
+	var nilTracker *Tracker
+	nilTracker.SetWorkPlan("import", 10, nil) // must not panic
+}

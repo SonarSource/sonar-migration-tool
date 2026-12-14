@@ -221,6 +221,16 @@ func (p *ProgressLogger) Increment() {
 // Interval returns the resolved per-iteration interval (testing only).
 func (p *ProgressLogger) Interval() int64 { return p.interval }
 
+// Counts returns how many items are done and how many there are in total.
+// A nil receiver reports 0, 0 so the tracker can ask a task that never
+// registered a logger.
+func (p *ProgressLogger) Counts() (done int64, total int) {
+	if p == nil {
+		return 0, 0
+	}
+	return p.done.Load(), p.total
+}
+
 // Fraction returns how far through the task's item count this logger has
 // progressed, in [0,1]. A task with no known total (total <= 0) reports 1
 // (complete) since there is nothing to wait on. Used by Tracker (#520) to

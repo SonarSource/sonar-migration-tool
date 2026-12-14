@@ -117,6 +117,7 @@ func replayTimeline(t *testing.T, tl timeline, interval time.Duration, projects 
 	for name, total := range tl.pseudo {
 		tr.AddPseudoTask(name, "importProjectData")
 		tr.SetExpectedDuration(name, time.Duration(float64(total)*SecondsPerHistoryPoint*float64(time.Second)))
+		tr.SetWorkPlan(name, SecondsPerHistoryPoint, nil)
 	}
 	if scaled := time.Duration(float64(projects) * SecondsPerProjectIssueSync * float64(time.Second)); scaled > ExpectedTaskDuration("syncIssueMetadata") {
 		tr.SetExpectedDuration("syncIssueMetadata", scaled)

@@ -272,6 +272,7 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 		if e.HistoryProgress != nil {
 			e.HistoryProgress.Increment()
 		}
+		e.countAnalysisPushed()
 		if err != nil {
 			// Stop rather than skip-and-continue: submitting a later
 			// historical date after a skipped earlier one would still be
@@ -363,10 +364,11 @@ func dropUnreplayableHistory(e *Executor, bctx branchImportContext, branch branc
 	// ProgressLogger has no bulk add, and one Increment per point is what keeps
 	// its every-N-points log lines intact: a single jump past a multiple of N
 	// would skip that line.
-	if e.HistoryProgress != nil {
-		for range dropped {
+	for range dropped {
+		if e.HistoryProgress != nil {
 			e.HistoryProgress.Increment()
 		}
+		e.countAnalysisPushed()
 	}
 	return replayable
 }

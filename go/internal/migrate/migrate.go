@@ -456,6 +456,11 @@ type Executor struct {
 	// check for nil first (see migrateBranchHistory and
 	// dropUnreplayableHistory).
 	HistoryProgress *common.ProgressLogger
+	// AnalysisProgress counts every analysis the project-data import pushes
+	// (#718): each branch's regular import, and each history point when
+	// --migrate_history is on. It is what the overall ETA is built on for
+	// that import. Nil when there is nothing to push; use countAnalysisPushed.
+	AnalysisProgress *common.ProgressLogger
 
 	// MaxIssueComments — see MigrateConfig.MaxIssueComments (#571).
 	MaxIssueComments int
@@ -654,19 +659,12 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 	// the run, stopped once phases finish (success or error).
 	executor.Progress = common.NewTracker(logger, phases, common.ExpectedTaskDuration)
 
-	// #554/#564: project-history replay runs inline inside importProjectData
-	// rather than as its own TaskDef, so without this it's invisible to the
-	// overall ETA. The point count is known upfront from already-extracted
-	// data (no API calls), so give it its own tracked unit of work before a
-	// single migrate task has even started. Left nil/unregistered when the
-	// feature is off or there's nothing to replay — zero overhead otherwise.
-	if totalPoints := projectHistoryPointTotal(executor); totalPoints > 0 {
-		executor.HistoryProgress = common.NewProgressLogger(logger, "migrateProjectHistory", totalPoints)
-		executor.Progress.Registry().Register("migrateProjectHistory", executor.HistoryProgress)
-		executor.Progress.AddPseudoTask("migrateProjectHistory", "importProjectData")
-		executor.Progress.SetExpectedDuration("migrateProjectHistory",
-			time.Duration(float64(totalPoints)*common.SecondsPerHistoryPoint*float64(time.Second)))
-	}
+	// #718: the project-data import's analyses (one per branch, plus the
+	// history points when --migrate_history is on) are a counted unit of work
+	// the ETA learns from as they are pushed. The count is known upfront from
+	// already-extracted data, so it is registered before a task starts. Left
+	// unregistered when there is nothing to push.
+	registerAnalysisProgress(executor)
 
 	seedProjectScaledIssueSyncDuration(executor)
 
