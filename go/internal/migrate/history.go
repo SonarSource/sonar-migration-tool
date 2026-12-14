@@ -37,6 +37,10 @@ type historySnapshot struct {
 	Date           time.Time
 	ProjectVersion string
 	Measures       []scanreport.MeasureInput
+	// Uncounted marks a snapshot that projectHistoryPointTotal did not include
+	// in the --migrate_history pre-count (the #696 new-code baseline), so it
+	// must not advance HistoryProgress either.
+	Uncounted bool
 }
 
 // loadExtractedAnalysisHistory reads the getProjectAnalysisHistory extract
@@ -231,11 +235,16 @@ func historyEligibleBranches(e *Executor, serverURL, serverKey string) []branchI
 // import that follows it, so --migrate_history can never turn a transfer that
 // used to succeed into one that fails.
 func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportContext, branch branchInfo, targetBranch string) {
-	if !e.MigrateHistory {
-		return
+	var extracted []historySnapshot
+	if e.MigrateHistory {
+		extracted = loadExtractedAnalysisHistory(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
 	}
+	// #696 — a branch whose new code needs a baseline analysis replays it
+	// whether or not --migrate_history is on; every other branch has no
+	// baseline record and stays a no-op here.
+	baseline, hasBaseline := loadNewCodeBaseline(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
 	snapshots := dropUnreplayableHistory(e, bctx, branch, targetBranch,
-		loadExtractedAnalysisHistory(e, bctx.ServerURL, bctx.ServerKey, branch.Name))
+		withNewCodeBaseline(extracted, baseline, hasBaseline))
 	// Nothing left to replay: no history was extracted for this branch, or
 	// every point was dropped above. Either way return before the placeholder
 	// lookup below, so this costs no network call at all.
@@ -258,7 +267,7 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 
 	e.Logger.Info("migrating project history (PoC, #554)",
 		"project", bctx.CloudKey, "branch", targetBranch, "points", len(snapshots),
-		"placeholder_language", placeholder.Language)
+		"new_code_baseline", hasBaseline, "placeholder_language", placeholder.Language)
 
 	for i, snap := range snapshots {
 		err := submitHistoricalSnapshot(ctx, e, bctx, branch, targetBranch, snap, placeholder)
@@ -269,7 +278,7 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 		// slightly under 100% for the rest of the run; LogFinal always
 		// emits the fixed 100% closing line regardless, so this only
 		// affects the live percentage, not the final one.
-		if e.HistoryProgress != nil {
+		if e.HistoryProgress != nil && !snap.Uncounted {
 			e.HistoryProgress.Increment()
 		}
 		e.countAnalysisPushed()
@@ -351,6 +360,8 @@ func dropUnreplayableHistory(e *Executor, bctx branchImportContext, branch branc
 	if dropped == 0 {
 		return replayable
 	}
+	// Only pre-counted points advanced the ETA total (see historySnapshot.Uncounted).
+	droppedCounted := countedSnapshots(snapshots) - countedSnapshots(replayable)
 
 	attrs := []any{"project", bctx.CloudKey, "branch", targetBranch, "dropped", dropped, "of", len(snapshots)}
 	if !branch.LastAnalysisDate.IsZero() {
@@ -361,11 +372,13 @@ func dropUnreplayableHistory(e *Executor, bctx branchImportContext, branch branc
 	}
 	e.Logger.Info("history points not replayed: dated at or after the regular import, or at or before the target's newest analysis", attrs...)
 
+	// Every dropped snapshot leaves the analyses still to push (#718); only
+	// the pre-counted ones leave HistoryProgress's total (see Uncounted).
 	// ProgressLogger has no bulk add, and one Increment per point is what keeps
 	// its every-N-points log lines intact: a single jump past a multiple of N
 	// would skip that line.
-	for range dropped {
-		if e.HistoryProgress != nil {
+	for i := range dropped {
+		if e.HistoryProgress != nil && i < droppedCounted {
 			e.HistoryProgress.Increment()
 		}
 		e.countAnalysisPushed()

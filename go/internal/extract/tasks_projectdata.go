@@ -75,6 +75,14 @@ func projectDataTasks() []TaskDef {
 			Dependencies: []string{"getProjects", "getBranches"},
 			Run:          projectAnalysisHistoryTask(),
 		},
+		{
+			// #696 — baseline analysis for previous-version / specific-analysis
+			// new code. Always on; API calls only for branches that need it.
+			Name:         "getNewCodeBaselines",
+			Editions:     AllEditions,
+			Dependencies: []string{"getProjects", "getBranches", "getNewCodePeriods", "getGlobalNewCodePeriod"},
+			Run:          newCodeBaselinesTask(),
+		},
 	}
 }
 

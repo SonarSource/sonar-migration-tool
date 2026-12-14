@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
 	"github.com/sonar-solutions/sonar-migration-tool/internal/structure"
@@ -20,6 +21,12 @@ import (
 	"github.com/sonar-solutions/sq-api-go/cloud"
 	"github.com/sonar-solutions/sq-api-go/types"
 	"golang.org/x/sync/errgroup"
+)
+
+// The SonarQube Cloud project settings that carry its new code definition.
+const (
+	settingLeakPeriod     = "sonar.leak.period"
+	settingLeakPeriodType = "sonar.leak.period.type"
 )
 
 // associateTasks returns tasks that associate projects with profiles, gates, etc.
@@ -805,12 +812,22 @@ func runSetNewCodePeriods(ctx context.Context, e *Executor) error {
 						"cloud_project_key":   pm.CloudKey,
 						"ncd_branch_override": true,
 						"branch":              branch,
+						"source_ncd_type":     extractField(item.Data, "type"),
 					}))
 				}
 				return nil
 			}
 			sqsType := extractField(item.Data, "type")
 			sqcType, mapped := sqcProjectNewCodeType[sqsType]
+			if !mapped && sqsType == ncdTypeSpecificAnalysis {
+				// #696 — the baseline analysis is replayed on the target, so
+				// "previous version" reproduces the source's new code. Without
+				// a baseline record, fall through to the org default below.
+				if baseline, ok := loadNewCodeBaseline(e, item.ServerURL, projectKey, info.mainBranch); ok {
+					applySpecificAnalysisBaseline(ctx, e, counter, pm, item.Data, baseline, w)
+					return nil
+				}
+			}
 			if !mapped {
 				// Type not supported at project scope on SQC (issue
 				// #135). Explicitly set the project's NCD to the org
@@ -821,12 +838,12 @@ func runSetNewCodePeriods(ctx context.Context, e *Executor) error {
 				e.Logger.Info("setNewCodePeriods: NCD type not supported on SonarQube Cloud, setting project to org default",
 					"project", pm.CloudKey, "source_type", sqsType,
 					"org_default_type", orgDefaultType, "org_default_value", orgDefaultValue)
-				if err := e.Cloud.Settings.Set(ctx, pm.CloudKey, "sonar.leak.period", orgDefaultValue, ""); err != nil {
+				if err := e.Cloud.Settings.Set(ctx, pm.CloudKey, settingLeakPeriod, orgDefaultValue, ""); err != nil {
 					failAPI(counter, e.Logger, "setNewCodePeriods org-default value failed", err,
 						"project", pm.CloudKey, "source_type", sqsType)
 					return nil
 				}
-				if err := e.Cloud.Settings.Set(ctx, pm.CloudKey, "sonar.leak.period.type", orgDefaultType, ""); err != nil {
+				if err := e.Cloud.Settings.Set(ctx, pm.CloudKey, settingLeakPeriodType, orgDefaultType, ""); err != nil {
 					failAPI(counter, e.Logger, "setNewCodePeriods org-default type failed", err,
 						"project", pm.CloudKey, "source_type", sqsType)
 					return nil
@@ -863,11 +880,11 @@ func runSetNewCodePeriods(ctx context.Context, e *Executor) error {
 			}
 			e.Logger.Debug("project api call: POST /api/settings/set (sonar.leak.period)",
 				"project", pm.CloudKey, "value", leakValue, "source_type", sqsType)
-			err := e.Cloud.Settings.Set(ctx, pm.CloudKey, "sonar.leak.period", leakValue, "")
+			err := e.Cloud.Settings.Set(ctx, pm.CloudKey, settingLeakPeriod, leakValue, "")
 			if err == nil {
 				e.Logger.Debug("project api call: POST /api/settings/set (sonar.leak.period.type)",
 					"project", pm.CloudKey, "type", sqcType)
-				err = e.Cloud.Settings.Set(ctx, pm.CloudKey, "sonar.leak.period.type", sqcType, "")
+				err = e.Cloud.Settings.Set(ctx, pm.CloudKey, settingLeakPeriodType, sqcType, "")
 			}
 			if err != nil {
 				failAPI(counter, e.Logger, "setNewCodePeriods failed", err,
@@ -879,6 +896,38 @@ func runSetNewCodePeriods(ctx context.Context, e *Executor) error {
 			return nil
 		})
 	return err
+}
+
+// applySpecificAnalysisBaseline sets a project whose source new code is a
+// specific analysis to "previous version" on SonarQube Cloud (#696): the
+// migration submits that analysis as the baseline snapshot, ahead of the latest
+// one, so the previous-version reference lands on it. The project is not on the
+// org-default fallback, so no ncd_fallback marker is written; the
+// ncd_specific_analysis marker (source type, branch, source analysis key) lets
+// the report say that the definition is not supported on SonarQube Cloud and
+// name the branch. The value is set before the type, as for every project NCD.
+func applySpecificAnalysisBaseline(ctx context.Context, e *Executor, counter *TaskCounter, pm projectMapping,
+	data json.RawMessage, baseline newCodeBaseline, w *common.ChunkWriter) {
+	e.Logger.Info("setNewCodePeriods: specific-analysis NCD not supported on SonarQube Cloud, using previous version from the migrated baseline analysis",
+		"project", pm.CloudKey, "baseline_date", baseline.Snapshot.Date.Format(time.RFC3339))
+	if err := e.Cloud.Settings.Set(ctx, pm.CloudKey, settingLeakPeriod, "previous_version", ""); err != nil {
+		failAPI(counter, e.Logger, "setNewCodePeriods previous_version value failed", err,
+			"project", pm.CloudKey, "source_type", ncdTypeSpecificAnalysis)
+		return
+	}
+	if err := e.Cloud.Settings.Set(ctx, pm.CloudKey, settingLeakPeriodType, "previous_version", ""); err != nil {
+		failAPI(counter, e.Logger, "setNewCodePeriods previous_version type failed", err,
+			"project", pm.CloudKey, "source_type", ncdTypeSpecificAnalysis)
+		return
+	}
+	counter.Success()
+	_ = w.WriteOne(common.EnrichRaw(data, map[string]any{
+		"cloud_project_key":     pm.CloudKey,
+		"source_ncd_type":       ncdTypeSpecificAnalysis,
+		"ncd_specific_analysis": true,
+		"baseline_date":         baseline.Snapshot.Date.Format(time.RFC3339),
+		"analysis_key":          baseline.AnalysisKey,
+	}))
 }
 
 // sqcNewCodeType maps the SonarQube Server NCD type enum to the

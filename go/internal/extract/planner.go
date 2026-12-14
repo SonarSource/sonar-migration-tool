@@ -125,6 +125,7 @@ var projectDataTaskNames = map[string]bool{
 	"getProjectHotspotsFull":    true,
 	"getProjectVersions":        true,
 	"getProjectAnalysisHistory": true, // #554 — PoC project-history migration.
+	"getNewCodeBaselines":       true, // #696 — baseline scan for previous-version new code.
 }
 
 // issueCountTaskNames lists the per-project issue and hotspot COUNT queries:

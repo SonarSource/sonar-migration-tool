@@ -131,8 +131,8 @@ func TestBuildBranchMapForcesMainAndLogsWarning(t *testing.T) {
 
 func TestProjectDataTasks(t *testing.T) {
 	tasks := projectDataTasks()
-	if len(tasks) != 7 {
-		t.Fatalf("expected 7 project data tasks, got %d", len(tasks))
+	if len(tasks) != 8 {
+		t.Fatalf("expected 8 project data tasks, got %d", len(tasks))
 	}
 
 	names := map[string]bool{}
@@ -147,6 +147,7 @@ func TestProjectDataTasks(t *testing.T) {
 		"getProjectSCMData",
 		"getProjectVersions",
 		"getProjectAnalysisHistory",
+		"getNewCodeBaselines",
 	}
 	for _, name := range expected {
 		if !names[name] {

@@ -49,6 +49,9 @@ func CollectSummary(runDir, exportDir string) (*MigrationSummary, error) {
 	branchLimitSkippedMap := collectBranchLimitSkips(store)
 	branchNoDataMap := collectBranchNoData(store)
 	extractMapping, _ := structure.GetUniqueExtracts(exportDir)
+	// #696 — branches whose new code is a specific analysis (not supported on
+	// SonarQube Cloud): the project is Near Full Migration at best.
+	specificAnalysisMap := collectSpecificAnalysisBranches(runDir, exportDir, extractMapping)
 	// #353 — per-object dropped-user-permission counts: SonarQube Cloud
 	// has no API to grant permissions to individual users, so any user
 	// permission found on a source object is dropped at migration time.
@@ -83,6 +86,7 @@ func CollectSummary(runDir, exportDir string) (*MigrationSummary, error) {
 			// #474 — projects whose report had unsupported-language files
 			// excluded imported successfully but are not full migrations.
 			projectFailures = append(projectFailures, collectUnsupportedLanguageExclusions(store)...)
+			projectFailures = append(projectFailures, specificAnalysisFailures(specificAnalysisMap)...)
 			section.Succeeded, section.NearPerfect, section.Partial = applyProjectFailures(
 				section.Succeeded, section.NearPerfect, section.Partial, projectFailures)
 			// #356 — append a per-project "x/y issues synced (z%)"
@@ -114,6 +118,11 @@ func CollectSummary(runDir, exportDir string) (*MigrationSummary, error) {
 			attachBranchNoData(section.Succeeded, branchNoDataMap)
 			attachBranchNoData(section.NearPerfect, branchNoDataMap)
 			attachBranchNoData(section.Partial, branchNoDataMap)
+			// #696 — name the branches whose specific-analysis new code is
+			// approximated. Attached last, so the marker parses first.
+			attachSpecificAnalysis(section.Succeeded, specificAnalysisMap)
+			attachSpecificAnalysis(section.NearPerfect, specificAnalysisMap)
+			attachSpecificAnalysis(section.Partial, specificAnalysisMap)
 		}
 		// #353 — attach the dropped-user-permission count marker to
 		// every entity in every routed bucket so the per-row Details
@@ -255,6 +264,7 @@ func collectLimitations(runDir, exportDir string, mapping structure.ExtractMappi
 			"Project data migration was skipped by configuration (--skip_project_data_migration). No source code, history, issue triage, or hotspot review state was imported.")
 	}
 	out = append(out, collectNCDLimitations(runDir, exportDir, mapping)...)
+	out = append(out, collectSpecificAnalysisLimitation(collectSpecificAnalysisBranches(runDir, exportDir, mapping))...)
 	out = append(out, collectSASTCustomizationLimitation(exportDir, mapping)...)
 	out = append(out, collectUserPermissionLimitations(exportDir, mapping)...)
 	out = append(out, collectGlobalSettingMappingLimitations(exportDir, mapping)...)
