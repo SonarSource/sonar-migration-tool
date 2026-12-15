@@ -536,6 +536,9 @@ func targetBranchUpToDate(dates map[string]time.Time, targetBranch string, lastA
 }
 
 func importAndRecordBranch(ctx context.Context, e *Executor, bctx branchImportContext, branch branchInfo) error {
+	// #718: every outcome below, a skip included, retires this branch's
+	// regular analysis from the work the ETA counts.
+	defer e.countAnalysisPushed()
 	if shouldSkipBranch(bctx.Completed, bctx.CloudKey, branch.Name) {
 		e.Logger.Debug("skipping already-completed branch", "project", bctx.CloudKey, "branch", branch.Name)
 		return nil

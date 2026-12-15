@@ -655,6 +655,7 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 	// per-project fan-out — see nestedSyncLoopConcurrency.
 	runProjectSyncLoopBounded(ctx, e, items, label, 10, nestedSyncLoopConcurrency,
 		func(gctx context.Context, it classifiedHotspot) {
+			defer e.countHotspotSynced(it.cat)
 			if failedBranches[it.h.Branch] {
 				return
 			}
