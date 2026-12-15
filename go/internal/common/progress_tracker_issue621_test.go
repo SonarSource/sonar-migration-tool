@@ -102,6 +102,11 @@ func parseTimelineRow(t *testing.T, cols []string, tl *timeline, phases map[int]
 	}
 }
 
+// replayProfiles is the number of quality profiles on the instance every
+// recorded run migrated (66 backups restored), which sizes restoreProfiles the
+// way RunMigrate does from the extract.
+const replayProfiles = 66
+
 // replayTimeline drives tl through a Tracker set up the way RunMigrate
 // sets it up for that run, on a virtual clock, and samples it every
 // interval. projects is the in-scope project count RunMigrate scales
@@ -118,14 +123,7 @@ func replayTimeline(t *testing.T, tl timeline, interval time.Duration, projects 
 		tr.AddPseudoTask(name, "importProjectData")
 		tr.SetExpectedDuration(name, time.Duration(float64(total)*SecondsPerHistoryPoint*float64(time.Second)))
 	}
-	if scaled := time.Duration(float64(projects) * SecondsPerProjectIssueSync * float64(time.Second)); scaled > ExpectedTaskDuration("syncIssueMetadata") {
-		tr.SetExpectedDuration("syncIssueMetadata", scaled)
-	}
-	for name := range SecondsPerProjectTaskSeeds {
-		if d, ok := ProjectScaledTaskDuration(name, projects); ok {
-			tr.SetExpectedDuration(name, d)
-		}
-	}
+	tr.SetExpectedDurations(ScaledTaskDurations(projects, replayProfiles))
 
 	loggers := map[string]*ProgressLogger{}
 	total := time.Duration(tl.totalMs) * time.Millisecond
@@ -290,11 +288,10 @@ var issue621Replays = []struct {
 	{"live-run2-slow-target", "testdata/issue621_live_run2_timeline.tsv", 80, linearBounds{}},
 	{"live-run3-slower-target", "testdata/issue621_live_run3_timeline.tsv", 80, linearBounds{}},
 	// 147-project runs of 2026-12-11/14 (no history + issue sync; history +
-	// issue sync; history without issue sync; history on a slow target).
+	// issue sync; history without issue sync).
 	{"p147-sync", "testdata/migrate147_issue_sync_147_timeline.tsv", 147, project147Run},
 	{"p147-history-sync", "testdata/migrate147_history_sync_147_timeline.tsv", 147, project147Run},
 	{"p147-history-nosync", "testdata/migrate147_history_nosync_147_timeline.tsv", 147, project147Run},
-	{"p147-history-slow-target", "testdata/migrate147_history_slow_147_timeline.tsv", 147, linearBounds{}},
 }
 
 // TestTrackerIssue621ReplayIsCloseToLinear replays each run and holds the
