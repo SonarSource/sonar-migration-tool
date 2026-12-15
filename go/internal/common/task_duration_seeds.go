@@ -84,6 +84,17 @@ const DefaultTaskDuration = 3 * time.Second
 // points replayed in ~22m21s in a real run that exercised the feature.
 const SecondsPerHistoryPoint = 2.8
 
+// PriorSecondsPerAnalysis is how long pushing one analysis to SonarQube Cloud
+// is expected to take, on its own, before a run has measured anything (#718).
+// The ETA divides it by how many pushes run at once, then moves to the rate
+// the run really achieves as analyses complete (see Tracker.SetWorkPlan).
+const PriorSecondsPerAnalysis = 10.0
+
+// PriorSecondsPerSyncItem is how long syncing one issue or hotspot is expected
+// to take, on its own, before a run has measured anything (#718). The ETA
+// divides it by how many items run at once, then moves to the measured rate.
+const PriorSecondsPerSyncItem = 3.0
+
 // SecondsPerProjectIssueSync seeds syncIssueMetadata per project in scope
 // (#597). It is the one migrate task with a positive fit against any size
 // metric the migrate path knows for free: over the same 17 archived runs

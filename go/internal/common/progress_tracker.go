@@ -70,6 +70,17 @@ func (r *ProgressRegistry) Fraction(task string) float64 {
 	return 0
 }
 
+// Counts returns the registered logger's done and total item counts, or
+// 0, 0 when task never registered one.
+func (r *ProgressRegistry) Counts(task string) (done int64, total int) {
+	if r == nil {
+		return 0, 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.loggers[task].Counts()
+}
+
 // Tracker computes a single run-wide "-----> Overall progress: X% - ETA: hh:mm:ss"
 // estimate for extract/migrate (#520) and logs it on a fixed interval.
 //
@@ -101,6 +112,8 @@ type Tracker struct {
 	running   map[string]time.Time
 	actual    map[string]time.Duration
 	overrides map[string]time.Duration
+	// plans sizes tasks as counted units of work (#718); see SetWorkPlan.
+	plans map[string]workPlan
 	// reportedPercent is the highest percentage snapshot has returned;
 	// see raisePercent.
 	reportedPercent float64
@@ -223,6 +236,38 @@ func (t *Tracker) AddPseudoTask(name, host string) {
 		}
 	}
 	t.phases = append(phases, []string{name})
+}
+
+// workPlan sizes a task as a known number of units of roughly equal cost,
+// such as analyses to push or issues to sync (#718). The unit total comes
+// from the task's registered ProgressLogger, so the plan carries only the
+// prior.
+type workPlan struct {
+	// priorSecondsPerUnit is the time one unit is expected to take, on its
+	// own, before this run has measured anything.
+	priorSecondsPerUnit float64
+	// concurrency reports how many units run at once. The prior is divided
+	// by it, because the units overlap. Nil means 1.
+	concurrency func() int
+}
+
+// SetWorkPlan tells the tracker that task is a count of units whose total
+// the task's ProgressLogger holds, each expected to take priorSecondsPerUnit
+// when run alone, concurrency of them at a time (#718). Its remaining time
+// is then units left times seconds per unit, starting from the prior and
+// moving to the rate this run has measured as units complete; see
+// plannedRemaining. A task with no registered logger, or none counted, keeps
+// the seeded or overridden duration. A nil receiver is a no-op.
+func (t *Tracker) SetWorkPlan(task string, priorSecondsPerUnit float64, concurrency func() int) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.plans == nil {
+		t.plans = make(map[string]workPlan)
+	}
+	t.plans[task] = workPlan{priorSecondsPerUnit: priorSecondsPerUnit, concurrency: concurrency}
 }
 
 // SetExpectedDuration overrides the seeded/default expected duration for
@@ -411,6 +456,9 @@ func (t *Tracker) taskRemaining(name string, s trackerState, speed float64) floa
 	if s.completed[name] {
 		return 0
 	}
+	if remaining, ok := t.plannedRemaining(name, s); ok {
+		return remaining
+	}
 	x := t.expectedDuration(name, s.overrides).Seconds()
 	if x <= 0 {
 		x = DefaultTaskDuration.Seconds()
@@ -431,6 +479,76 @@ func (t *Tracker) taskRemaining(name string, s trackerState, speed float64) floa
 	}
 	e := math.Max(0, t.now().Sub(startedAt).Seconds())
 	return clockRemaining(e, x)
+}
+
+// The prior's weight against the rate measured so far (#718) is
+// max(workPlanMinPriorUnits, workPlanPriorShare x total) units' worth of
+// evidence: with that many units done the two count equally. It is a share of
+// the run too, so a big plan trusts the prior a little longer than a small one.
+const (
+	workPlanMinPriorUnits = 3.0
+	workPlanPriorShare    = 0.2
+	// workPlanCountWeight is the share of a planned task's estimate taken
+	// from its unit counts, the rest coming from the clock-based countdown
+	// of the whole plan (units x prior). Units are not equal cost: replaying
+	// a 78-project run, history points were cheap early and expensive late,
+	// so a pure count-based estimate fell faster than the work did and was
+	// 2.5x further off than the clock. On 147-project runs, where cost was
+	// even, the counts cut the error by a quarter to a half. 0.4 keeps both
+	// kinds of recorded run inside their bounds.
+	workPlanCountWeight = 0.4
+)
+
+// plannedRemaining is the time left on a task sized by SetWorkPlan (#718):
+// units left times the seconds one unit takes, per unit of wall clock. That
+// is the prior, the unit time divided by how many run at once, until units
+// complete, then a blend of the prior and the measured wall-clock time per
+// completed unit, weighted by how many are done. ok is false when the task
+// has no plan or no counted units, so the caller falls back to the seed.
+func (t *Tracker) plannedRemaining(name string, s trackerState) (remaining float64, ok bool) {
+	plan, planned := s.plans[name]
+	if !planned {
+		return 0, false
+	}
+	// A pseudo-task is never marked complete itself. Once its host has
+	// finished, any unit still uncounted (a resumed run's skipped branch, a
+	// history replay that stopped early, a sync loop that returned early)
+	// will never be retired, so nothing is left; without this the measured
+	// time per unit would keep growing with the wall clock and the ETA climb.
+	if host, isPseudo := s.pseudoHost[name]; isPseudo && s.completed[host] {
+		return 0, true
+	}
+	done, total := t.registry.Counts(name)
+	if total <= 0 {
+		return 0, false
+	}
+	// A counter that overshoots its total (a unit retired that was never
+	// counted) must read as finished at most, never as a negative remainder.
+	done = min(done, int64(total))
+	left := float64(total) - float64(done)
+	if left <= 0 {
+		return 0, true
+	}
+	conc := 1
+	if plan.concurrency != nil {
+		conc = max(1, plan.concurrency())
+	}
+	prior := plan.priorSecondsPerUnit / float64(conc)
+
+	startedAt, started := s.running[name]
+	if !started {
+		startedAt, started = s.running[s.pseudoHost[name]]
+	}
+	if !started || done <= 0 {
+		return left * prior, true
+	}
+	elapsed := math.Max(0, t.now().Sub(startedAt).Seconds())
+	measured := elapsed / float64(done)
+	weight := math.Max(workPlanMinPriorUnits, workPlanPriorShare*float64(total))
+	perUnit := (weight*prior + float64(done)*measured) / (weight + float64(done))
+	counted := left * perUnit
+	clock := clockRemaining(elapsed, float64(total)*prior)
+	return workPlanCountWeight*counted + (1-workPlanCountWeight)*clock, true
 }
 
 // clockRemaining is how long a running task with no better signal still
@@ -475,6 +593,7 @@ type trackerState struct {
 	running   map[string]time.Time
 	overrides map[string]time.Duration
 	actual    map[string]time.Duration
+	plans     map[string]workPlan
 	phases    [][]string
 	// pseudoHost is shared, not copied: AddPseudoTask replaces neither
 	// it nor phases once the run has started.
@@ -489,6 +608,7 @@ func (t *Tracker) state() trackerState {
 		running:    make(map[string]time.Time, len(t.running)),
 		overrides:  make(map[string]time.Duration, len(t.overrides)),
 		actual:     make(map[string]time.Duration, len(t.actual)),
+		plans:      make(map[string]workPlan, len(t.plans)),
 		phases:     t.phases,
 		pseudoHost: t.pseudoHost,
 	}
@@ -503,6 +623,9 @@ func (t *Tracker) state() trackerState {
 	}
 	for k, v := range t.actual {
 		s.actual[k] = v
+	}
+	for k, v := range t.plans {
+		s.plans[k] = v
 	}
 	return s
 }
