@@ -10,47 +10,37 @@ import (
 	"github.com/sonar-solutions/sonar-migration-tool/internal/extract"
 )
 
-// The migrate phase of transfer must be limited to the transfer's own
-// project pattern. Before this, ProjectKeyFilter was left empty, so migrate
+// The migrate phase of transfer must be limited to the projects the
+// transfer matched. Before this, ProjectKeyFilter was left empty, so migrate
 // migrated every project structure found in the export directory — which,
 // for a reused directory, merges an earlier full extract (or earlier
 // transfers of other projects) with this run's partial one.
-func TestTransferMigrateConfig_CarriesProjectKeyFilter(t *testing.T) {
-	for _, pattern := range []string{
-		"i171981_dev-build-test_gradle-publish-jdk21",
-		"BANKING_.+",
-	} {
-		t.Run(pattern, func(t *testing.T) {
-			got := transferMigrateConfig(transferConfig{projectKey: pattern})
-			if got.ProjectKeyFilter != pattern {
-				t.Fatalf("ProjectKeyFilter = %q, want the transfer pattern %q", got.ProjectKeyFilter, pattern)
-			}
-		})
-	}
-}
+//
+// The filter is built from the matched keys, not the raw pattern: a broad
+// pattern such as BANKING_.+ would also select a stale project left in the
+// directory by an earlier extract that no longer exists on the source.
+func TestTransferMigrateConfig_FilterIsExactlyTheMatchedKeys(t *testing.T) {
+	keys := []string{"BANKING_core", "BANKING_web.v2", "i171981_dev-build-test_gradle-publish-jdk21"}
+	cfg := transferMigrateConfig(transferConfig{projectKey: "BANKING_.+|i171981_.+"}, keys)
 
-// Migrate must select exactly the keys transfer's extract phase matched:
-// both sides compile the pattern with the same full-match anchoring, so a
-// literal key never matches a longer key that merely contains it.
-func TestTransferMigrateConfig_FilterMatchesLikeExtract(t *testing.T) {
-	const pattern = "my-project"
-	cfg := transferMigrateConfig(transferConfig{projectKey: pattern})
-
-	migrateRe, err := extract.CompileProjectKeyPattern(cfg.ProjectKeyFilter)
+	re, err := extract.CompileProjectKeyPattern(cfg.ProjectKeyFilter)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ProjectKeyFilter %q does not compile: %v", cfg.ProjectKeyFilter, err)
 	}
-	extractRe, err := anchoredProjectKeyPattern(pattern)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"my-project", "my-project-api", "old-my-project", "other"} {
-		if m, x := migrateRe.MatchString(key), extractRe.MatchString(key); m != x {
-			t.Errorf("key %q: migrate match=%v, extract match=%v — the phases disagree", key, m, x)
+	for _, k := range keys {
+		if !re.MatchString(k) {
+			t.Errorf("matched key %q is not selected by ProjectKeyFilter %q", k, cfg.ProjectKeyFilter)
 		}
 	}
-	if !migrateRe.MatchString("my-project") || migrateRe.MatchString("my-project-api") {
-		t.Errorf("pattern %q must match only itself", pattern)
+	for _, k := range []string{
+		"BANKING_deleted", // matches the raw pattern, not matched this run
+		"BANKING_webXv2",  // the "." in a key is literal
+		"BANKING_core-api",
+		"old-BANKING_core",
+	} {
+		if re.MatchString(k) {
+			t.Errorf("key %q must not be selected by ProjectKeyFilter %q", k, cfg.ProjectKeyFilter)
+		}
 	}
 }
 
@@ -63,7 +53,7 @@ func TestTransferMigrateConfig_PassesTargetSettings(t *testing.T) {
 		exportDir:     "/tmp/x",
 		skipIssueSync: true,
 	}
-	got := transferMigrateConfig(cfg)
+	got := transferMigrateConfig(cfg, []string{"p"})
 	if got.URL != cfg.targetURL || got.Token != cfg.targetToken || got.ExportDirectory != cfg.exportDir || !got.SkipIssueSync {
 		t.Errorf("target settings not carried over: %+v", got)
 	}

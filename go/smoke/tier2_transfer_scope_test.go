@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/sonar-solutions/sonar-migration-tool/internal/structure"
 )
 
 // TestTier2_TransferReusedExportDir guards the transfer project-scope
@@ -23,7 +25,10 @@ import (
 //
 // The test extracts two projects into one directory, transfers only the
 // first into that same directory, and asserts that migrate created only the
-// first. It needs a second real source project, so it skips unless
+// first. It also asserts that transfer's structure step mapped only the
+// transferred project, so projects.csv (and the gates, profiles, groups and
+// templates scoped from it) describe what was migrated rather than every
+// project in the directory. It needs a second real source project, so it skips unless
 // SMOKE_SECOND_PROJECT_KEY is set.
 func TestTier2_TransferReusedExportDir(t *testing.T) {
 	cfg := tier2Setup(t)
@@ -63,14 +68,42 @@ func TestTier2_TransferReusedExportDir(t *testing.T) {
 	t.Run("only_the_transferred_project_was_migrated", func(t *testing.T) {
 		defer track(t, "2C", "only_the_transferred_project_was_migrated")()
 		runDir := latestRunDir(t, exportDir)
+		// createProjects writes one row per project it processes, including
+		// a project that already exists on the target (handleExistingProject
+		// records it too), so this holds on a staging org that kept the
+		// project from an earlier run. "key" is always the SOURCE key, which
+		// is what the pattern is matched against; a key rewritten by
+		// --project_key_pattern lands in "cloud_project_key" instead.
 		rows := readRunRows(t, runDir, "createProjects")
 		if len(rows) == 0 {
 			t.Fatalf("transfer wrote no createProjects records under %q", runDir)
 		}
+		found := false
 		for _, r := range rows {
 			key, _ := r["key"].(string)
-			if key != projectKey {
-				t.Errorf("transfer --project_key_regexp %q migrated %q, which was only in the export directory from the earlier extract — migrate is not honouring the transfer's project pattern", projectKey, key)
+			if key == projectKey {
+				found = true
+				continue
+			}
+			t.Errorf("transfer --project_key_regexp %q migrated %q, which was only in the export directory from the earlier extract — migrate is not honouring the transfer's project pattern", projectKey, key)
+		}
+		if !found {
+			t.Errorf("createProjects under %q has no row for the transferred project %q", runDir, projectKey)
+		}
+	})
+
+	t.Run("structure_csvs_list_only_the_transferred_project", func(t *testing.T) {
+		defer track(t, "2C", "structure_csvs_list_only_the_transferred_project")()
+		projects, err := structure.LoadCSV(exportDir, "projects.csv")
+		if err != nil {
+			t.Fatalf("loading projects.csv from %q: %v", exportDir, err)
+		}
+		if len(projects) == 0 {
+			t.Fatalf("projects.csv in %q has no rows", exportDir)
+		}
+		for _, r := range projects {
+			if key, _ := r["key"].(string); key != projectKey {
+				t.Errorf("projects.csv lists %q after transfer --project_key_regexp %q — transfer's structure step is mapping every project in the export directory", key, projectKey)
 			}
 		}
 	})

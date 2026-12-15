@@ -158,8 +158,21 @@ func MapNewCodeDefinitions(directory string, mapping ExtractMapping) map[string]
 	return result
 }
 
+// ProjectFilter reports whether the project with the given source server URL
+// and key belongs in the structure output. A nil ProjectFilter keeps every
+// project.
+type ProjectFilter func(serverURL, key string) bool
+
 // MapProjectStructure reads extract data and produces unique bindings and projects.
 func MapProjectStructure(directory string, mapping ExtractMapping) ([]Binding, []Project) {
+	return MapProjectStructureFiltered(directory, mapping, nil)
+}
+
+// MapProjectStructureFiltered is MapProjectStructure limited to the projects
+// keep accepts. Filtered-out projects are dropped before anything is derived
+// from them, so binding project counts (and therefore which organizations
+// appear), and the shared-repo-binding flag, reflect only the kept projects.
+func MapProjectStructureFiltered(directory string, mapping ExtractMapping, keep ProjectFilter) ([]Binding, []Project) {
 	newCodeDefs := MapNewCodeDefinitions(directory, mapping)
 
 	// Build binding map: serverURL+key → binding data.
@@ -212,6 +225,9 @@ func MapProjectStructure(directory string, mapping ExtractMapping) ([]Binding, [
 		var detail map[string]any
 		json.Unmarshal(item.Data, &detail)
 		projectKey := getString(detail, "key")
+		if keep != nil && !keep(item.ServerURL, projectKey) {
+			continue
+		}
 
 		pb := projectBindings[item.ServerURL+projectKey]
 		if pb.Binding == nil {
