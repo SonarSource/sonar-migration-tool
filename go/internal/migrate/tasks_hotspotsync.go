@@ -540,6 +540,16 @@ func logNothingToSync(e *Executor, cloudKey string, sourceTotal, untriaged int) 
 	e.Logger.Info("syncHotspotMetadata: no source hotspots to sync", "project", cloudKey, "source_total", sourceTotal)
 }
 
+// untriagedNote says what happens to the n untriaged hotspots of a project:
+// with fast sync they are skipped outright (#699), otherwise they are still
+// resolved on Cloud and tagged sqs-hotspot (#423).
+func untriagedNote(e *Executor, n int) string {
+	if e.FastSync {
+		return fmt.Sprintf("%d more are untriaged and skipped (fast sync)", n)
+	}
+	return fmt.Sprintf("%d more are only tagged sqs-hotspot", n)
+}
+
 // hotspotsOf returns the hotspots of items, in order.
 func hotspotsOf(items []classifiedHotspot) []matchableHotspot {
 	out := make([]matchableHotspot, len(items))
@@ -643,9 +653,9 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 	e.Logger.Info(fmt.Sprintf("syncHotspotMetadata: %d of %d source hotspots eligible for sync "+
 		"(status: %d reviewed [safe %d, acknowledged %d, fixed %d], comments: %d; "+
 		"a hotspot is counted under every reason it matches); "+
-		"%d more are only tagged sqs-hotspot",
+		"%s",
 		counts.eligible+counts.ack, len(sourceHotspots), reasons.reviewed, reasons.safe, reasons.acknowledged,
-		reasons.fixed, reasons.comments, counts.excluded),
+		reasons.fixed, reasons.comments, untriagedNote(e, counts.excluded)),
 		"project", input.CloudKey,
 		"source_total", len(sourceHotspots),
 		"after_dedup", len(all),

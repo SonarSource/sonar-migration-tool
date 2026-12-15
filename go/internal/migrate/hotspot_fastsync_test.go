@@ -140,3 +140,43 @@ func TestWithoutFastSyncEveryHotspotIsStillVisited(t *testing.T) {
 		t.Errorf("without fast sync the untriaged hotspot must be tagged, set_tags calls = %d, want 1", rec.setTags)
 	}
 }
+
+// TestFastSyncStillVisitsAnAcknowledgedHotspotWithoutAComment: reaching
+// ACKNOWLEDGED is itself a user action, so such a hotspot is never "zero
+// changes" even with no comment. Fast sync must keep looking it up and tagging
+// it, while still dropping the untriaged one next to it.
+func TestFastSyncStillVisitsAnAcknowledgedHotspotWithoutAComment(t *testing.T) {
+	ack := hotspotRecord("hs-ack", "java:S2092", "REVIEWED")
+	ack["resolution"] = "ACKNOWLEDGED"
+	rec, res := runHotspotSync(t, true, []map[string]any{
+		ack,
+		hotspotRecord("hs-untouched", "java:S9999", "TO_REVIEW"),
+	})
+	var fetched strings.Builder
+	for _, q := range rec.searches {
+		fetched.WriteString(q + "\n")
+	}
+	if !strings.Contains(fetched.String(), "S2092") {
+		t.Errorf("the acknowledged hotspot's rule must be looked up on Cloud: %s", fetched.String())
+	}
+	if strings.Contains(fetched.String(), "S9999") {
+		t.Errorf("the untriaged hotspot's rule must not be: %s", fetched.String())
+	}
+	if rec.setTags != 1 {
+		t.Errorf("the acknowledged hotspot must be tagged, set_tags calls = %d, want 1", rec.setTags)
+	}
+	if res.Stats.Actionable != 1 || res.Stats.AckDemoted != 1 {
+		t.Errorf("stats = %+v, want 1 actionable and 1 acknowledged", res.Stats)
+	}
+}
+
+// TestUntriagedNote: the project log line must say what really happens to the
+// untriaged hotspots, which differs with fast sync.
+func TestUntriagedNote(t *testing.T) {
+	if got := untriagedNote(&Executor{FastSync: true}, 3); !strings.Contains(got, "skipped") || strings.Contains(got, "tagged") {
+		t.Errorf("with fast sync: %q, want them reported as skipped, not tagged", got)
+	}
+	if got := untriagedNote(&Executor{}, 3); !strings.Contains(got, "tagged sqs-hotspot") {
+		t.Errorf("without fast sync: %q, want them reported as tagged", got)
+	}
+}
