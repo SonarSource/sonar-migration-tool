@@ -888,11 +888,31 @@ func runTransferMappings(cfg transferConfig) error {
 
 func runTransferMigrate(ctx context.Context, cfg transferConfig) (string, error) {
 	printPhase(4, 4, "Migrating to "+scCloudName+"...")
-	// DefaultOrganization is intentionally left unset: structure has
-	// already pre-populated sonarcloud_org_key for every row using
-	// cfg.defaultOrganization, so passing it again would trigger the
-	// "mapping defined, default ignored" WARN in applyOrgMapping.
-	runID, err := migrate.RunMigrate(ctx, migrate.MigrateConfig{
+	runID, err := migrate.RunMigrate(ctx, transferMigrateConfig(cfg))
+	if err != nil {
+		return "", fmt.Errorf("migrate failed: %w", err)
+	}
+	return runID, nil
+}
+
+// transferMigrateConfig builds the migrate phase's config for a transfer.
+//
+// ProjectKeyFilter carries the transfer's project pattern into migrate.
+// Without it, migrate migrates every project in projects.csv — and
+// structure builds that file from the export directory's merged extract
+// view (the latest full extract plus every newer partial one), so a
+// reused export directory holding an earlier full extract, or earlier
+// transfers of other projects, would migrate all of those projects too.
+// The pattern is the same string extract matched with, compiled with the
+// same ^(?:...)$ anchoring, so migrate selects exactly the matched keys.
+//
+// DefaultOrganization is intentionally left unset: structure has
+// already pre-populated sonarcloud_org_key for every row using
+// cfg.defaultOrganization, so passing it again would trigger the
+// "mapping defined, default ignored" WARN in applyOrgMapping.
+func transferMigrateConfig(cfg transferConfig) migrate.MigrateConfig {
+	return migrate.MigrateConfig{
+		ProjectKeyFilter: cfg.projectKey,
 		URL:              cfg.targetURL,
 		Token:            cfg.targetToken,
 		EnterpriseKey:    cfg.enterpriseKey,
@@ -920,11 +940,7 @@ func runTransferMigrate(ctx context.Context, cfg transferConfig) (string, error)
 		UseSLBForReferenceBranchNewCode: cfg.useSLBForReferenceBranchNewCode,
 		// #583 — a no-op unless set; independent of the source-side cutoff.
 		BranchAnalyzedAfter: cfg.branchAnalyzedAfterTarget,
-	})
-	if err != nil {
-		return "", fmt.Errorf("migrate failed: %w", err)
 	}
-	return runID, nil
 }
 
 func emitReports(exportDir, runID string) {

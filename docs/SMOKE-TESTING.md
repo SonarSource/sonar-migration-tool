@@ -38,7 +38,7 @@ fresh checkout stays green.
 |---|---|---|---|
 | 0 | `tier0_cli_test.go` | nothing | Every subcommand exists; every flag is still registered; every up-front validation error still fires with the right message and exit code; the credential scrubber actually redacts. |
 | 1 | `tier1_source_test.go` | source SonarQube Server | `extract` (+ resume) → `structure` → `mappings` → `report` (both types) → `predictive-report`. Asserts `extract` alone writes the 7 CSVs, that the resumed `extract` backs up `organizations.csv` and `projects.csv` (#503), that the deprecated `structure` and `mappings` log their deprecation notice twice, both markdown reports, and a valid PDF. Makes **no** SonarQube Cloud writes. |
-| 2 | `tier2_full_test.go` | source + target, **destructive** | Path A (`transfer`) and Path B (`extract`→`structure`→`mappings`→`migrate`), each verified with `regtest`; plus idempotency, `sync-issues`, `analysis_report`, report-accuracy assertions, and a reset → `migrate --objects groups` → `migrate --objects permission_templates` tranche sequence whose template group grants are checked against the extract feeds and the run's `requests.log` (#685). |
+| 2 | `tier2_full_test.go`, `tier2_transfer_scope_test.go` | source + target, **destructive** | Path A (`transfer`) and Path B (`extract`→`structure`→`mappings`→`migrate`), each verified with `regtest`; plus idempotency, `sync-issues`, `analysis_report`, report-accuracy assertions, and a reset → `migrate --objects groups` → `migrate --objects permission_templates` tranche sequence whose template group grants are checked against the extract feeds and the run's `requests.log` (#685); and, when `SMOKE_SECOND_PROJECT_KEY` is set, a check that `transfer` into an export directory already holding another project's extract migrates only its own project. |
 | 3 | `tier3_gui_test.go` | nothing | The `gui` command's HTTP routes and WebSocket upgrade. |
 
 `regtest` is the oracle for Tier 2: rather than hand-rolling equivalence checks,
@@ -57,6 +57,7 @@ functional run. The exception is `wizard` — see [Known gaps](#known-gaps).
 |---|---|---|
 | `SMOKE_CONFIG` | `<repo>/config.json` | Path to the credentials file. Point it elsewhere to test against another instance pair. |
 | `SMOKE_PROJECT_KEY` | auto-discover | Source project key to exercise. **Effectively required**: the harness holds no tokens by design, so unauthenticated auto-discovery usually fails and the tier skips. |
+| `SMOKE_SECOND_PROJECT_KEY` | unset | A second source project key, different from `SMOKE_PROJECT_KEY`. Enables `TestTier2_TransferReusedExportDir`, which extracts both projects into one directory, transfers only the first into it, and asserts only the first is migrated. Without it that test skips. |
 | `SMOKE_ALLOW_DESTRUCTIVE` | unset | Must be exactly `1` to enable Tier 2. Without it Tier 2 skips. |
 | `SMOKE_ALLOW_HOST` | `sc-staging.io` | Overrides the allowlisted target host. **Cannot** allowlist a production host. |
 | `SMOKE_BINARY` | `go/sonar-migration-tool` | Binary to drive. Otherwise `go/sonar-migration-tool` is preferred over a copy at the repo root, because `make build` writes the former and a stale copy often sits at the latter. |
