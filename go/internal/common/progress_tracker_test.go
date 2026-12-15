@@ -722,3 +722,25 @@ func TestTrackerWorkPlanOvershoot(t *testing.T) {
 		t.Errorf("overshoot: eta = %v, want 0", eta)
 	}
 }
+
+// TestTrackerWorkPlanEndsWithItsHost: units never retired (a skipped branch, a
+// loop that returned early) must not keep a planned pseudo-task alive, or its
+// ETA grows with the wall clock after the host task is done.
+func TestTrackerWorkPlanEndsWithItsHost(t *testing.T) {
+	tr, advance := virtualTracker([][]string{{"host"}, {"after"}}, fixedDuration(5*time.Second))
+	tr.AddPseudoTask("units", "host")
+	registerPartial(tr, "units", 4, 100)
+	tr.SetWorkPlan("units", 10, nil)
+	tr.MarkTaskStarted("host")
+	advance(60 * time.Second)
+	_, running, _ := tr.snapshot()
+	tr.MarkTaskComplete("host")
+	_, finished, _ := tr.snapshot()
+	if finished >= running {
+		t.Errorf("host done: eta = %v, want below the %v of the running host (units left over are never retired)", finished, running)
+	}
+	advance(600 * time.Second)
+	if _, later, _ := tr.snapshot(); later > finished {
+		t.Errorf("eta grew from %v to %v after the host finished", finished, later)
+	}
+}

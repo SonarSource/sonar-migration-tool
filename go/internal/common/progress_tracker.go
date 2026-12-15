@@ -510,6 +510,14 @@ func (t *Tracker) plannedRemaining(name string, s trackerState) (remaining float
 	if !planned {
 		return 0, false
 	}
+	// A pseudo-task is never marked complete itself. Once its host has
+	// finished, any unit still uncounted (a resumed run's skipped branch, a
+	// history replay that stopped early, a sync loop that returned early)
+	// will never be retired, so nothing is left; without this the measured
+	// time per unit would keep growing with the wall clock and the ETA climb.
+	if host, isPseudo := s.pseudoHost[name]; isPseudo && s.completed[host] {
+		return 0, true
+	}
 	done, total := t.registry.Counts(name)
 	if total <= 0 {
 		return 0, false

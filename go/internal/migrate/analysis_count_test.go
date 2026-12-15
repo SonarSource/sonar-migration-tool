@@ -6,6 +6,7 @@ package migrate
 
 import (
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
@@ -157,5 +158,72 @@ func TestRegisterAnalysisProgress(t *testing.T) {
 	registerAnalysisProgress(empty)
 	if empty.AnalysisProgress != nil {
 		t.Error("nothing to push: no counter may register")
+	}
+}
+
+// TestProjectAnalysisTotalHonoursProjectKeyRegexp: createProjects skips a
+// project that does not match --project_key_regexp, so its analyses (and
+// baselines) are not work the run will do.
+func TestProjectAnalysisTotalHonoursProjectKeyRegexp(t *testing.T) {
+	dir := t.TempDir()
+	writeExtractMetaJSON(t, dir, extractRun, testServerURL)
+	writeJSONL(filepath.Join(dir, extractRun, "getProjects"), []map[string]any{{"key": projMain}, {"key": "other"}})
+	writeJSONL(filepath.Join(dir, extractRun, "getBranches"), []map[string]any{
+		{"projectKey": projMain, "name": "main", "isMain": true, "type": "BRANCH"},
+		{"projectKey": "other", "name": "main", "isMain": true, "type": "BRANCH"},
+		{"projectKey": "other", "name": "dev", "isMain": false, "type": "BRANCH"},
+	})
+	cloudSrv := newMockCloudServer()
+	t.Cleanup(cloudSrv.Close)
+	apiSrv := newMockAPIServer()
+	t.Cleanup(apiSrv.Close)
+	e := newTestExecutor(cloudSrv, apiSrv, dir)
+
+	if got := projectAnalysisTotal(e); got != 3 {
+		t.Fatalf("no filter: total = %d, want 3", got)
+	}
+	e.ProjectKeyRe = regexp.MustCompile("^" + projMain + "$")
+	if got := projectAnalysisTotal(e); got != 1 {
+		t.Errorf("filtered: total = %d, want 1 (only the matching project)", got)
+	}
+}
+
+// TestCountNewCodeBaselines: one pass keeps the first replayable record per
+// branch and ignores one with no usable date, as loadNewCodeBaseline does.
+func TestCountNewCodeBaselines(t *testing.T) {
+	dir := t.TempDir()
+	writeExtractMetaJSON(t, dir, extractRun, testServerURL)
+	rec := func(branch, ncd, date string) map[string]any {
+		r := histRecord(projMain, branch, date, "1.0", "1")
+		r["ncdType"] = ncd
+		return r
+	}
+	writeJSONL(filepath.Join(dir, extractRun, baselineExtractTask), []map[string]any{
+		rec("main", "PREVIOUS_VERSION", ""), // no date: skipped
+		rec("main", "PREVIOUS_VERSION", "2022-01-15T00:00:00+0000"),
+		rec("main", "NUMBER_OF_DAYS", "2022-02-15T00:00:00+0000"), // later duplicate: ignored
+		rec("dev", "NUMBER_OF_DAYS", "2022-01-15T00:00:00+0000"),
+	})
+	cloudSrv := newMockCloudServer()
+	t.Cleanup(cloudSrv.Close)
+	apiSrv := newMockAPIServer()
+	t.Cleanup(apiSrv.Close)
+	e := newTestExecutor(cloudSrv, apiSrv, dir)
+
+	got := countNewCodeBaselines(e)
+	if len(got) != 2 {
+		t.Fatalf("baselines = %d, want 2", len(got))
+	}
+	if g := got[extractScope{ServerURL: testServerURL, ProjectKey: projMain, Branch: "main"}].NCDType; g != "PREVIOUS_VERSION" {
+		t.Errorf("main baseline type = %q, want the first replayable record's PREVIOUS_VERSION", g)
+	}
+	if !branchHasBaseline(e, testServerURL, projMain, branchInfo{Name: "main"}, got) {
+		t.Error("main has a baseline")
+	}
+	if branchHasBaseline(e, testServerURL, projMain, branchInfo{Name: "main", ShortLived: true}, got) {
+		t.Error("a short-lived branch never replays one")
+	}
+	if branchHasBaseline(e, testServerURL, projMain, branchInfo{Name: "none"}, got) {
+		t.Error("a branch with no record has no baseline")
 	}
 }

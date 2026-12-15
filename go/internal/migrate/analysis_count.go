@@ -4,7 +4,12 @@
 
 package migrate
 
-import "github.com/sonar-solutions/sonar-migration-tool/internal/common"
+import (
+	"encoding/json"
+
+	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
+	"github.com/sonar-solutions/sonar-migration-tool/internal/structure"
+)
 
 // pushAnalysesTask is the tracker name of the analysis-push work unit (#718).
 // It is a pseudo-task hosted by importProjectData: the pushes run inside it.
@@ -30,15 +35,18 @@ func projectAnalysisTotal(e *Executor) int {
 	if e.MigrateHistory {
 		history = countReplayableHistoryPoints(e)
 	}
+	baselines := countNewCodeBaselines(e)
 	total := 0
 	for _, p := range projects {
 		serverKey := extractField(p.Data, "key")
-		if serverKey == "" {
+		// createProjects skips a non-matching project, so none of its
+		// analyses is ever pushed.
+		if serverKey == "" || (e.ProjectKeyRe != nil && !e.ProjectKeyRe.MatchString(serverKey)) {
 			continue
 		}
 		for _, b := range historyEligibleBranches(e, p.ServerURL, serverKey) {
 			total++
-			if branchHasBaseline(e, p.ServerURL, serverKey, b) {
+			if branchHasBaseline(e, p.ServerURL, serverKey, b, baselines) {
 				total++
 			}
 			total += history[extractScope{ServerURL: p.ServerURL, ProjectKey: serverKey, Branch: b.Name}]
@@ -47,15 +55,39 @@ func projectAnalysisTotal(e *Executor) int {
 	return total
 }
 
+// countNewCodeBaselines streams getNewCodeBaselines ONCE and returns the
+// baseline loadNewCodeBaseline would pick for each (server, project, branch):
+// the first record with a replayable date. The upfront count asks about every
+// branch, and one pass per branch would rescan the whole extract each time.
+func countNewCodeBaselines(e *Executor) map[extractScope]newCodeBaseline {
+	found := make(map[extractScope]newCodeBaseline)
+	for item := range structure.ExtractItems(e.ExportDir, e.Mapping, baselineExtractTask) {
+		var hdr recordHeader
+		if err := json.Unmarshal(item.Data, &hdr); err != nil {
+			continue
+		}
+		scope := extractScope{ServerURL: item.ServerURL, ProjectKey: hdr.ProjectKey, Branch: hdr.Branch}
+		if _, seen := found[scope]; seen {
+			continue
+		}
+		if _, ok := historyPointDate(extractField(item.Data, "date")); !ok {
+			continue
+		}
+		found[scope] = newCodeBaseline{NCDType: extractField(item.Data, "ncdType")}
+	}
+	return found
+}
+
 // branchHasBaseline reports whether migrateBranchHistory will replay a #696
-// new-code baseline for the branch. It mirrors loadReplayableBaseline, which
-// needs a branchImportContext this upfront count does not have. A short-lived
-// branch never replays history (#655), so it has no baseline either.
-func branchHasBaseline(e *Executor, serverURL, serverKey string, b branchInfo) bool {
+// new-code baseline for the branch, given countNewCodeBaselines. It mirrors
+// loadReplayableBaseline, which needs a branchImportContext this upfront count
+// does not have. A short-lived branch never replays history (#655), so it has
+// no baseline either.
+func branchHasBaseline(e *Executor, serverURL, serverKey string, b branchInfo, baselines map[extractScope]newCodeBaseline) bool {
 	if b.ShortLived {
 		return false
 	}
-	base, ok := loadNewCodeBaseline(e, serverURL, serverKey, b.Name)
+	base, ok := baselines[extractScope{ServerURL: serverURL, ProjectKey: serverKey, Branch: b.Name}]
 	return ok && baselineMatchesProjectNCD(e, serverURL, serverKey, sourceMainBranch(e, serverURL, serverKey), base)
 }
 
