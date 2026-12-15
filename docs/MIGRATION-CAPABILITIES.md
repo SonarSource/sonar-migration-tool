@@ -136,7 +136,7 @@ Migration of project-level and component-level quality measures.
 - Issue count metrics (bugs, vulnerabilities, code smells per severity)
 - Maintainability, reliability, and security ratings
 - Technical debt (remediation effort)
-- New code period metrics
+- New code period metrics — for previous-version new code, and for a specific-analysis new code whose baseline analysis is still available (set to previous version, rated Near Full Migration), two analyses are migrated per branch (a backdated baseline plus the latest); without that baseline a specific analysis falls back to the org default (#696)
 
 ### Phase 2: Scale, Reliability & Version Compatibility (P0/P1)
 <!-- updated: 2026-10-16_00:15:10 -->
@@ -516,8 +516,8 @@ Each version has a dedicated extraction/encoding pipeline to handle API differen
 | `/api/sources/lines` | Extract syntax highlighting (and source-text fallback) |
 | `/api/sources/scm` | Extract SCM blame data |
 | `/api/measures/component` | Extract project measures |
-| `/api/project_analyses/search` | List a project's full historical analysis dates for `--migrate_history` (PoC, issue #554; `getProjectAnalysisHistory`, opt-in only) |
-| `/api/measures/search_history` | Extract a project's measures as of one historical analysis date for `--migrate_history` (PoC, issue #554; `getProjectAnalysisHistory`, opt-in only — this endpoint was listed here as aspirational documentation before #554 implemented it) |
+| `/api/project_analyses/search` | List a project's full historical analysis dates for `--migrate_history` (PoC, issue #554; `getProjectAnalysisHistory`, opt-in only; also used by `getNewCodeBaselines`, always on — issue #696) |
+| `/api/measures/search_history` | Extract a project's measures as of one historical analysis date for `--migrate_history` (PoC, issue #554; `getProjectAnalysisHistory`, opt-in only — this endpoint was listed here as aspirational documentation before #554 implemented it; also called once per eligible branch by `getNewCodeBaselines`, always on — issue #696) |
 | `/api/rules/search` | Extract rule definitions |
 | `/api/qualityprofiles/search` | Extract quality profiles |
 | `/api/qualitygates/list` | Extract quality gates |

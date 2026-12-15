@@ -98,3 +98,56 @@ func TestSecondsPerProjectIssueSyncIsPlausible(t *testing.T) {
 			oneProject, ExpectedTaskDuration("syncIssueMetadata"))
 	}
 }
+
+// TestProjectScaledTaskDuration also covers syncIssueMetadata (#597), whose
+// boundary is exact for the live constants: with a 3s seed and 1.4s/project,
+// 2 projects scale to 2.8s and lose to the seed, 3 scale to 4.2s and win.
+func TestProjectScaledTaskDuration(t *testing.T) {
+	seed := ExpectedTaskDuration("syncIssueMetadata")
+	if got := time.Duration(2 * SecondsPerProjectIssueSync * float64(time.Second)); got > seed {
+		t.Fatalf("assumption broken: 2 projects (%v) now exceed the seed (%v); update this test", got, seed)
+	}
+	if got := time.Duration(3 * SecondsPerProjectIssueSync * float64(time.Second)); got <= seed {
+		t.Fatalf("assumption broken: 3 projects (%v) no longer exceed the seed (%v); update this test", got, seed)
+	}
+	if _, ok := ProjectScaledTaskDuration("syncIssueMetadata", 2); ok {
+		t.Error("2 projects must keep the syncIssueMetadata seed")
+	}
+	if d, ok := ProjectScaledTaskDuration("syncIssueMetadata", 100); !ok || d != time.Duration(100*SecondsPerProjectIssueSync*float64(time.Second)) {
+		t.Errorf("100 projects: got %v ok=%v, want 100 x rate", d, ok)
+	}
+
+	if _, ok := ProjectScaledTaskDuration("notScaled", 100); ok {
+		t.Error("an unlisted task must keep its seed")
+	}
+	if _, ok := ProjectScaledTaskDuration("setProjectGroupPermissions", 0); ok {
+		t.Error("no projects in scope must keep the seed")
+	}
+	if _, ok := ProjectScaledTaskDuration("setProjectGroupPermissions", 1); ok {
+		t.Error("a one-project run must not seed below the constant")
+	}
+	got, ok := ProjectScaledTaskDuration("setProjectGroupPermissions", 147)
+	if !ok || got < 300*time.Second || got > 320*time.Second {
+		t.Errorf("147 projects: got %v ok=%v, want ~309s (measured 313-315s)", got, ok)
+	}
+}
+
+// TestScaledTaskDurations: restoreProfiles follows the profile count, not the
+// project count, and tasks whose seed is large enough are left out.
+func TestScaledTaskDurations(t *testing.T) {
+	got := ScaledTaskDurations(147, 66)
+	if d := got["restoreProfiles"]; d < 55*time.Second || d > 70*time.Second {
+		t.Errorf("restoreProfiles for 66 profiles = %v, want ~63s (measured 60-66s)", d)
+	}
+	if _, ok := got["setProjectGroupPermissions"]; !ok {
+		t.Error("setProjectGroupPermissions must be sized from 147 projects")
+	}
+	if _, scaled := ScaledTaskDurations(147, 0)["restoreProfiles"]; scaled {
+		t.Error("no profiles must keep the restoreProfiles seed, whatever the project count")
+	}
+	if len(ScaledTaskDurations(0, 0)) != 0 {
+		t.Error("an empty run must override nothing")
+	}
+	var tr *Tracker
+	tr.SetExpectedDurations(got) // nil receiver: must not panic
+}

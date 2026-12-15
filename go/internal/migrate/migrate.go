@@ -456,6 +456,17 @@ type Executor struct {
 	// check for nil first (see migrateBranchHistory and
 	// dropUnreplayableHistory).
 	HistoryProgress *common.ProgressLogger
+	// AnalysisProgress counts every analysis the project-data import pushes
+	// (#718): each branch's regular import, and each history point when
+	// --migrate_history is on. It is what the overall ETA is built on for
+	// that import. Nil when there is nothing to push; use countAnalysisPushed.
+	AnalysisProgress *common.ProgressLogger
+	// IssueSyncProgress and HotspotSyncProgress count the issues and
+	// hotspots the final metadata sync works through (#718). Nil when the
+	// sync is not in the plan or has nothing to do; use countIssueSynced and
+	// countHotspotSynced.
+	IssueSyncProgress   *common.ProgressLogger
+	HotspotSyncProgress *common.ProgressLogger
 
 	// MaxIssueComments — see MigrateConfig.MaxIssueComments (#571).
 	MaxIssueComments int
@@ -654,21 +665,15 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 	// the run, stopped once phases finish (success or error).
 	executor.Progress = common.NewTracker(logger, phases, common.ExpectedTaskDuration)
 
-	// #554/#564: project-history replay runs inline inside importProjectData
-	// rather than as its own TaskDef, so without this it's invisible to the
-	// overall ETA. The point count is known upfront from already-extracted
-	// data (no API calls), so give it its own tracked unit of work before a
-	// single migrate task has even started. Left nil/unregistered when the
-	// feature is off or there's nothing to replay — zero overhead otherwise.
-	if totalPoints := projectHistoryPointTotal(executor); totalPoints > 0 {
-		executor.HistoryProgress = common.NewProgressLogger(logger, "migrateProjectHistory", totalPoints)
-		executor.Progress.Registry().Register("migrateProjectHistory", executor.HistoryProgress)
-		executor.Progress.AddPseudoTask("migrateProjectHistory", "importProjectData")
-		executor.Progress.SetExpectedDuration("migrateProjectHistory",
-			time.Duration(float64(totalPoints)*common.SecondsPerHistoryPoint*float64(time.Second)))
-	}
+	// #718: the project-data import's analyses (one per branch, plus the
+	// history points when --migrate_history is on) are a counted unit of work
+	// the ETA learns from as they are pushed. The count is known upfront from
+	// already-extracted data, so it is registered before a task starts. Left
+	// unregistered when there is nothing to push.
+	registerAnalysisProgress(executor)
+	registerIssueSyncProgress(executor, phases)
 
-	seedProjectScaledIssueSyncDuration(executor)
+	seedScaledDurations(executor)
 
 	executor.Progress.OnUpdate(cfg.ProgressCallback)
 	executor.Progress.Start(ctx, 10*time.Second)
@@ -695,37 +700,25 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 	return runIDOut, nil
 }
 
-// seedProjectScaledIssueSyncDuration applies scaledIssueSyncDuration's
-// result to e's tracker, if any. Split out of RunMigrate, which was
-// already at its cognitive-complexity budget, so this seeding logic
-// carries its own rather than pushing that function over it.
-func seedProjectScaledIssueSyncDuration(e *Executor) {
-	if d, ok := scaledIssueSyncDuration(projectsInScope(e)); ok {
-		e.Progress.SetExpectedDuration("syncIssueMetadata", d)
-	}
+// seedScaledDurations sizes the tasks whose duration follows the number of
+// projects or profiles in scope (#597, #621), both known upfront from
+// extracted data. Split out of RunMigrate, which was already at its
+// cognitive-complexity budget, so this carries its own.
+func seedScaledDurations(e *Executor) {
+	e.Progress.SetExpectedDurations(common.ScaledTaskDurations(projectsInScope(e), profileBackupCount(e)))
 }
 
-// scaledIssueSyncDuration computes syncIssueMetadata's expected duration
-// scaled by n, the number of projects in scope (#597) — the only migrate
-// task whose duration has a positive fit against a size the migrate path
-// knows for free (R^2 0.36 on project count over 17 archived runs; every
-// other task scored negative, i.e. worse than a constant).
-//
-// ok is false, meaning "leave the seeded constant alone", when n <= 0 (no
-// projects to scale by) or when the scaled value would not exceed the
-// constant — a one- or two-project run keeps the constant rather than
-// seeding well under a second, because the fit is real but weak, and
-// under-seeding the task would hand the ETA the same wrong-proportions
-// problem #598 set out to fix.
-func scaledIssueSyncDuration(n int) (time.Duration, bool) {
-	if n <= 0 {
-		return 0, false
+// profileBackupCount is how many quality-profile backups extract wrote, which
+// is how many profiles restoreProfiles will restore. It reads only each
+// record's key, never the multi-MB XML, so it is cheap to call upfront.
+func profileBackupCount(e *Executor) int {
+	n := 0
+	for item := range serverAgnosticExtractItems(e, "getProfileBackups") {
+		if extractField(item.Data, "profileKey") != "" {
+			n++
+		}
 	}
-	scaled := time.Duration(float64(n) * common.SecondsPerProjectIssueSync * float64(time.Second))
-	if scaled <= common.ExpectedTaskDuration("syncIssueMetadata") {
-		return 0, false
-	}
-	return scaled, true
+	return n
 }
 
 // validateMigrateConfig validates the project-key renaming pattern syntax

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
-	"sort"
 	"time"
 )
 
@@ -63,6 +62,9 @@ const historyMetricKeys = "ncloc,lines,statements,files,classes,functions," +
 type historyPoint struct {
 	Date           time.Time
 	ProjectVersion string
+	// Key is the analysis uuid (project_analyses/search "key"); #696 matches
+	// it against a SPECIFIC_ANALYSIS new code period's value.
+	Key string
 }
 
 // projectAnalysisHistoryTask extracts a bounded set of historical analysis
@@ -175,10 +177,10 @@ func listHistoricalAnalyses(ctx context.Context, e *Executor, projectKey, branch
 		points = append(points, historyPoint{
 			Date:           date,
 			ProjectVersion: extractField(item, "projectVersion"),
+			Key:            extractField(item, "key"),
 		})
 	}
-	sort.Slice(points, func(i, j int) bool { return points[i].Date.Before(points[j].Date) })
-	return points, nil
+	return sortedHistoryPoints(points), nil
 }
 
 // selectBoundedHistoryPoints applies the #554 bounding rules to a

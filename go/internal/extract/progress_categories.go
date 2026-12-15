@@ -19,6 +19,7 @@ var extractProjectDataTasks = map[string]bool{
 	"getProjectSCMData":         true,
 	"getProjectVersions":        true,
 	"getProjectAnalysisHistory": true, // #554 — PoC project-history migration.
+	"getNewCodeBaselines":       true, // #696 — baseline scan for previous-version new code.
 }
 
 var extractIssueSyncTasks = map[string]bool{

@@ -1281,6 +1281,9 @@ func toPredictiveTense(s string, predictive bool) string {
 		{"have been applied", pdfWillBeApplied},
 		{"has been ", "will be "},
 		{"have been ", "will be "},
+		// #696 specific-analysis lines.
+		{"Two analyses are migrated instead", "Two analyses will be migrated instead"},
+		{"are migrated as near full migration", "will be migrated as near full migration"},
 		{"was turned off", "will be turned off"},
 		{"was turned on", "will be turned on"},
 		{"was disabled", "will be disabled"},
@@ -1346,7 +1349,7 @@ const (
 // bold markers so the PDF renderer can stress it. Other sections keep
 // the bare cloud key as-is.
 func successDetails(item EntityItem, predictive, hideCloudKey, labelProjectKey bool) string {
-	cloudKey, scan, ncdFallback, syncStats, userPerms, srcPurged, branchLimit, noData := parseProjectDetailMarkers(item.Detail)
+	cloudKey, scan, ncdFallback, syncStats, userPerms, srcPurged, branchLimit, noData, specificAnalysis := parseProjectDetailMarkers(item.Detail)
 	if hideCloudKey || (predictive && strings.HasPrefix(cloudKey, "predict:")) {
 		cloudKey = ""
 	}
@@ -1409,10 +1412,19 @@ func successDetails(item EntityItem, predictive, hideCloudKey, labelProjectKey b
 	}
 	// #565 — branches not migrated because their data was purged on the
 	// source. Same wording in actual and predictive reports.
-	if line := renderBranchNoDataLine(noData); line != "" {
-		parts = append(parts, line)
-	}
+	// #696 — branches whose specific-analysis new code is approximated.
+	parts = appendNonEmpty(parts, renderBranchNoDataLine(noData), renderSpecificAnalysisLine(specificAnalysis))
 	return strings.Join(parts, "\n")
+}
+
+// appendNonEmpty appends every non-empty line to parts.
+func appendNonEmpty(parts []string, lines ...string) []string {
+	for _, line := range lines {
+		if line != "" {
+			parts = append(parts, line)
+		}
+	}
+	return parts
 }
 
 // renderBranchSourcePurgedLine turns a |srcPurged:branchA,branchB marker
@@ -1786,12 +1798,17 @@ func parseProjectData(detail string) (string, string) {
 // #353 dropped-user-permissions count payload (or empty). Markers
 // are stripped in reverse-attachment order so trailing payloads
 // don't get absorbed into earlier ones' suffix matching.
-func parseProjectDetailMarkers(detail string) (cloudKey, scan, ncdFallback, syncStats, userPerms, srcPurged, branchLimit, noData string) {
+func parseProjectDetailMarkers(detail string) (cloudKey, scan, ncdFallback, syncStats, userPerms, srcPurged, branchLimit, noData, specificAnalysis string) {
 	cloudKey = detail
 	// userPerms marker (always last when present — attachDroppedUserPerms
 	// runs after attachSyncStats / attachBranchSourcePurged / attachBranchLimitSkips).
 	if idx := strings.Index(cloudKey, "|userPerms:"); idx >= 0 {
 		userPerms = cloudKey[idx+len("|userPerms:"):]
+		cloudKey = cloudKey[:idx]
+	}
+	// specificAnalysis marker (#696 — attached after noData, before userPerms).
+	if idx := strings.Index(cloudKey, "|specificAnalysis:"); idx >= 0 {
+		specificAnalysis = cloudKey[idx+len("|specificAnalysis:"):]
 		cloudKey = cloudKey[:idx]
 	}
 	// noData marker (#565 — branches not migrated because their data was
@@ -1827,7 +1844,7 @@ func parseProjectDetailMarkers(detail string) (cloudKey, scan, ncdFallback, sync
 		ncdFallback = cloudKey[idx+len("|ncdFallback:"):]
 		cloudKey = cloudKey[:idx]
 	}
-	return cloudKey, scan, ncdFallback, syncStats, userPerms, srcPurged, branchLimit, noData
+	return cloudKey, scan, ncdFallback, syncStats, userPerms, srcPurged, branchLimit, noData, specificAnalysis
 }
 
 func checkPageBreak(pdf *fpdf.Fpdf, h float64) {
