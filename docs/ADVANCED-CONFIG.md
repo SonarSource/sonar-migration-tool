@@ -199,7 +199,7 @@ What changes on the source side:
 
 - Every request carries `organization=<organization_key>`. A pre-flight checks that the organization exists and is visible to the token.
 - Version and edition are not detected: SonarQube Cloud answers `api/server/version` with `8.0.0.x`, which would select the pre-10 code paths. The extract uses the current API shapes.
-- Tasks with no SonarQube Cloud endpoint are skipped: server info, plugins, license usage, AI CodeFix enablement, users and user tokens, quality gate group and user permissions, portfolios and applications, the global new code period and the global Compute Engine activity.
+- Tasks with no SonarQube Cloud endpoint are skipped: server info, plugins, license usage, AI CodeFix enablement, users and user tokens, quality gate group and user permissions, portfolios and applications, and the global Compute Engine activity. The global new code period is not read (there is no `api/new_code_periods`): the target organization default applies.
 - DevOps platform bindings are read from `api/navigation/component`. Only GitHub.com bindings are carried over; projects bound to another platform migrate unbound, with a warning. `repository_owner_map` rewrites the repository owner for repositories transferred to another GitHub organization, which SonarQube Cloud still reports under their old owner.
 - New code definitions are read from the `sonar.leak.period` settings. `days` and `previous_version` are migrated; other types fall back to the target organization default, as for a SonarQube Server source.
 - The main branch name is added to the extracted project details, which SonarQube Cloud's `api/navigation/component` does not return.

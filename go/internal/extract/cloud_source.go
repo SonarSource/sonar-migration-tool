@@ -127,21 +127,20 @@ const (
 )
 
 var cloudSourceUnsupportedTasks = map[string]string{
-	"getServerInfo":          "api/system/info does not exist on SonarQube Cloud",
-	"getPlugins":             "api/plugins/installed does not exist on SonarQube Cloud",
-	"getUsage":               "api/projects/license_usage does not exist on SonarQube Cloud",
-	"getAiCodeFixConfig":     "reads the SonarQube Server api/v2 fix-suggestions feature enablements",
-	"getUsers":               "api/users/search does not exist on SonarQube Cloud: organization members come from the DevOps platform or SSO",
-	"getUserTokens":          "tokens are personal on SonarQube Cloud and cannot be migrated",
-	"getGateGroups":          "api/qualitygates/search_groups does not exist on SonarQube Cloud",
-	"getGateUsers":           "api/qualitygates/search_users does not exist on SonarQube Cloud",
-	"getPortfolios":          reasonCloudPortfolios,
-	"getPortfolioDetails":    reasonCloudPortfolios,
-	"getPortfolioProjects":   reasonCloudPortfolios,
-	"getApplications":        reasonCloudApplications,
-	"getApplicationDetails":  reasonCloudApplications,
-	"getGlobalNewCodePeriod": "api/new_code_periods does not exist on SonarQube Cloud; the organization default stays on the target organization",
-	"getTasks":               "the instance-wide Compute Engine activity is not readable on SonarQube Cloud; only the report uses it",
+	"getServerInfo":         "api/system/info does not exist on SonarQube Cloud",
+	"getPlugins":            "api/plugins/installed does not exist on SonarQube Cloud",
+	"getUsage":              "api/projects/license_usage does not exist on SonarQube Cloud",
+	"getAiCodeFixConfig":    "reads the SonarQube Server api/v2 fix-suggestions feature enablements",
+	"getUsers":              "api/users/search does not exist on SonarQube Cloud: organization members come from the DevOps platform or SSO",
+	"getUserTokens":         "tokens are personal on SonarQube Cloud and cannot be migrated",
+	"getGateGroups":         "api/qualitygates/search_groups does not exist on SonarQube Cloud",
+	"getGateUsers":          "api/qualitygates/search_users does not exist on SonarQube Cloud",
+	"getPortfolios":         reasonCloudPortfolios,
+	"getPortfolioDetails":   reasonCloudPortfolios,
+	"getPortfolioProjects":  reasonCloudPortfolios,
+	"getApplications":       reasonCloudApplications,
+	"getApplicationDetails": reasonCloudApplications,
+	"getTasks":              "the instance-wide Compute Engine activity is not readable on SonarQube Cloud; only the report uses it",
 }
 
 // cloudSourceRegistry builds the extract registry for a SonarQube Cloud
@@ -177,7 +176,19 @@ func cloudSourceReplacementTasks() []TaskDef {
 			Run: cloudProjectBindingsTask},
 		{Name: "getNewCodePeriods", Editions: editions, Dependencies: []string{"getProjectDetails"},
 			Run: cloudNewCodePeriodsTask},
+		{Name: "getGlobalNewCodePeriod", Editions: editions,
+			Run: cloudGlobalNewCodePeriodTask},
 	}
+}
+
+// cloudGlobalNewCodePeriodTask writes no record: api/new_code_periods does not
+// exist on SonarQube Cloud, and the organization default stays on the target
+// organization. The task stays in the registry so that tasks depending on it,
+// such as getNewCodeBaselines, still resolve; they read an empty result, as
+// when the task is excluded by --objects.
+func cloudGlobalNewCodePeriodTask(_ context.Context, e *Executor) error {
+	e.Logger.Info("getGlobalNewCodePeriod: no global new code period on a SonarQube Cloud source; the target organization default applies")
+	return nil
 }
 
 // mainBranchNames maps each project key to its main branch name, read from
