@@ -833,7 +833,7 @@ func resolveAndSyncIssue(ctx context.Context, e *Executor, cloudKey, orgKey, bas
 		e.Logger.Debug("syncIssueMetadata: source issue not matchable", "key", src.Key, "rule", src.Rule, "component", src.Component, "line", src.Line)
 		return syncOutcomeNotFound
 	}
-	candidates, err := findCloudIssueCandidates(ctx, e, cloudKey, orgKey, filePath, src.Rule, src.Branch)
+	candidates, err := findCloudIssueCandidates(ctx, e, cloudKey, orgKey, filePath, cloudRuleKey(src.Rule), src.Branch)
 	if err != nil {
 		logAPIWarn(e.Logger, "syncIssueMetadata: cloud candidate lookup failed", err,
 			"project", cloudKey, "source_key", src.Key, "rule", src.Rule, "file", filePath, "branch", src.Branch)
@@ -884,6 +884,21 @@ func classifyIssueCandidatesByLine(candidates []matchableIssue, sourceLine int) 
 	default:
 		return matchableIssue{}, syncOutcomeLineMismatch
 	}
+}
+
+// cloudRuleKey returns the rule key a migrated issue carries on SonarQube
+// Cloud. importProjectData replays an issue whose rule repository is not a
+// SonarQube Cloud one (classifyExternalIssue) as an external issue, which
+// SonarQube Cloud files under "external_<repo>:<key>". Searching the target
+// with the source rule key would then never find it, and the issue's
+// status, comments and tags would not be synced. Native and already
+// external rule keys are returned unchanged.
+func cloudRuleKey(rule string) string {
+	repo, key := splitRule(rule)
+	if repo == "" || strings.HasPrefix(repo, "external_") || sonarCloudRuleRepos[repo] {
+		return rule
+	}
+	return "external_" + repo + ":" + key
 }
 
 // findCloudIssueCandidates queries /api/issues/search for cloud issues

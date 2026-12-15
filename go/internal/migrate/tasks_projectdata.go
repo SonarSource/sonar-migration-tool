@@ -1539,8 +1539,8 @@ func loadExtractedIssues(e *Executor, serverURL, serverKey, branch string) []sca
 			RuleKey:      key,
 			Message:      extractField(item.Data, "message"),
 			Severity:     extractField(item.Data, "severity"),
-			StartLine:    extractInt32(item.Data, "textRange", "startLine"),
-			EndLine:      extractInt32(item.Data, "textRange", "endLine"),
+			StartLine:    issueStartLine(item.Data),
+			EndLine:      issueEndLine(item.Data),
 			StartOff:     extractInt32(item.Data, "textRange", "startOffset"),
 			EndOff:       extractInt32(item.Data, "textRange", "endOffset"),
 			Component:    extractField(item.Data, "component"),
@@ -1605,8 +1605,8 @@ func classifyExternalIssue(data json.RawMessage) (scanreport.ExternalIssueInput,
 		Message:            extractField(data, "message"),
 		Severity:           severity,
 		Type:               issueType,
-		StartLine:          extractInt32(data, "textRange", "startLine"),
-		EndLine:            extractInt32(data, "textRange", "endLine"),
+		StartLine:          issueStartLine(data),
+		EndLine:            issueEndLine(data),
 		StartOff:           extractInt32(data, "textRange", "startOffset"),
 		EndOff:             extractInt32(data, "textRange", "endOffset"),
 		Component:          extractField(data, "component"),
@@ -1624,6 +1624,26 @@ func classifyExternalIssue(data json.RawMessage) (scanreport.ExternalIssueInput,
 		CleanCodeAttribute: cleanCode,
 		Impacts:            impacts,
 	}, true
+}
+
+// issueStartLine and issueEndLine return an issue's lines, preferring its
+// textRange and falling back to the bare "line" field when it has none, as
+// loadExtractedHotspots does. Issues raised with a line but no range (for
+// example by AI-reported rules such as hunter-agent) would otherwise be
+// replayed with no location at all, and the metadata sync, which matches
+// issues by line, could never find their counterpart.
+func issueStartLine(data json.RawMessage) int32 {
+	if l := extractInt32(data, "textRange", "startLine"); l > 0 {
+		return l
+	}
+	return extractInt32Field(data, "line")
+}
+
+func issueEndLine(data json.RawMessage) int32 {
+	if extractInt32(data, "textRange", "startLine") > 0 {
+		return extractInt32(data, "textRange", "endLine")
+	}
+	return extractInt32Field(data, "line")
 }
 
 // extractImpactInputs parses an MQR "impacts" array (e.g. from
