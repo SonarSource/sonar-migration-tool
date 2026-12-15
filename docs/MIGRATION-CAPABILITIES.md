@@ -136,7 +136,7 @@ Migration of project-level and component-level quality measures.
 - Issue count metrics (bugs, vulnerabilities, code smells per severity)
 - Maintainability, reliability, and security ratings
 - Technical debt (remediation effort)
-- New code period metrics
+- New code period metrics — for previous-version new code, and for a specific-analysis new code whose baseline analysis is still available (set to previous version, rated Near Full Migration), two analyses are migrated per branch (a backdated baseline plus the latest); without that baseline a specific analysis falls back to the org default (#696)
 
 ### Phase 2: Scale, Reliability & Version Compatibility (P0/P1)
 <!-- updated: 2026-10-16_00:15:10 -->

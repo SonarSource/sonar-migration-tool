@@ -242,7 +242,18 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 	// #696 — a branch whose new code needs a baseline analysis replays it
 	// whether or not --migrate_history is on; every other branch has no
 	// baseline record and stays a no-op here.
-	baseline, hasBaseline := loadNewCodeBaseline(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
+	baseline, hasBaseline := loadReplayableBaseline(e, bctx, branch)
+	// Source SPECIFIC_ANALYSIS is set to "previous version" by setNewCodePeriods
+	// only on the promise that this baseline lands; undo that if it does not.
+	baselineLanded := false
+	if hasBaseline && baseline.NCDType == ncdTypeSpecificAnalysis && branch.IsMain {
+		baselineLanded = baselineAlreadyOnTarget(bctx, targetBranch, baseline)
+		defer func() {
+			if !baselineLanded {
+				revertSpecificAnalysisNCD(ctx, e, bctx)
+			}
+		}()
+	}
 	snapshots := dropUnreplayableHistory(e, bctx, branch, targetBranch,
 		withNewCodeBaseline(extracted, baseline, hasBaseline))
 	// Nothing left to replay: no history was extracted for this branch, or
@@ -271,6 +282,9 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 
 	for i, snap := range snapshots {
 		err := submitHistoricalSnapshot(ctx, e, bctx, branch, targetBranch, snap, placeholder)
+		if err == nil && hasBaseline && snap.Date.Equal(baseline.Snapshot.Date) {
+			baselineLanded = true
+		}
 		// Count this point toward the run-wide ETA (#564) whether it
 		// succeeded or not — either way the wall-clock time was spent.
 		// A branch that stops early below leaves its remaining points
@@ -296,6 +310,27 @@ func migrateBranchHistory(ctx context.Context, e *Executor, bctx branchImportCon
 			return
 		}
 	}
+}
+
+// baselineAlreadyOnTarget reports whether the target branch already holds an
+// analysis at or after the baseline's date, so it needs no replay.
+func baselineAlreadyOnTarget(bctx branchImportContext, targetBranch string, baseline newCodeBaseline) bool {
+	existing := bctx.TargetAnalysisDates[targetBranch]
+	return !existing.IsZero() && !existing.Before(baseline.Snapshot.Date)
+}
+
+// loadReplayableBaseline loads the branch's new code baseline and drops it when
+// the branch's own new code definition differs from the project-wide one
+// SonarQube Cloud will use: a second scan would serve nothing.
+func loadReplayableBaseline(e *Executor, bctx branchImportContext, branch branchInfo) (newCodeBaseline, bool) {
+	baseline, ok := loadNewCodeBaseline(e, bctx.ServerURL, bctx.ServerKey, branch.Name)
+	if ok && !baselineMatchesProjectNCD(e, bctx.ServerURL, bctx.ServerKey,
+		sourceMainBranch(e, bctx.ServerURL, bctx.ServerKey), baseline) {
+		e.Logger.Debug("new code baseline not replayed: branch new code definition differs from the project-wide one",
+			"project", bctx.CloudKey, "branch", branch.Name, "ncd_type", baseline.NCDType)
+		return newCodeBaseline{}, false
+	}
+	return baseline, ok
 }
 
 // replayableHistory returns the points of snaps that migrateBranchHistory can

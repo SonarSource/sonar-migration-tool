@@ -15,10 +15,19 @@ import (
 )
 
 // #696 — a SonarQube Server branch whose new code is defined by a specific
-// analysis (an analysis id) has no equivalent on SonarQube Cloud. The
-// migration approximates it by pushing two analyses, so the project is not a
-// full migration: it is reported as Near Full Migration and the affected
-// branches are listed in the project's Details column and in the limitations.
+// analysis (an analysis id) has no equivalent on SonarQube Cloud. When the
+// baseline analysis is still available, the migration approximates it with
+// "previous version" and two pushed analyses, so the project is not a full
+// migration: it is reported as Near Full Migration and the affected branches
+// are listed in the project's Details column and in the limitations. When the
+// baseline is missing (purged), the project falls back to the org default (an
+// ncd_fallback record, Partial) and is NOT listed here.
+//
+// Evidence of "two analyses" comes from the migrate-written (or predict-
+// synthesized) setNewCodePeriods marker ncd_specific_analysis for the main /
+// project-level definition, and from the getNewCodeBaselines extract for any
+// other branch. Branches that are not migrated (noData / branchLimit) are
+// excluded.
 
 // ncdTypeSpecificAnalysis is the SonarQube Server new-code-definition type.
 const ncdTypeSpecificAnalysis = "SPECIFIC_ANALYSIS"
@@ -44,11 +53,89 @@ type specificAnalysisProject struct {
 	serverURL, projectKey string
 }
 
+// specificEvidence is what proves that a specific-analysis branch really gets
+// two analyses on the target.
+type specificEvidence struct {
+	// marked is true when the setNewCodePeriods ncd_specific_analysis marker
+	// exists for the project; markedBranch is the branch it names ("" = main).
+	marked       bool
+	markedBranch string
+	// baselined are the branches with a SPECIFIC_ANALYSIS getNewCodeBaselines
+	// record (their baseline analysis still exists on the source).
+	baselined map[string]bool
+	// excluded are branches that are not migrated (noData / branchLimit).
+	excluded map[string]bool
+}
+
+// collectSpecificAnalysisMarkers returns, per cloud project key, the branch
+// named by the ncd_specific_analysis marker in setNewCodePeriods ("" when the
+// marker carries none, meaning the main branch).
+func collectSpecificAnalysisMarkers(store *common.DataStore) map[string]string {
+	items, err := store.ReadAll("setNewCodePeriods")
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string)
+	for _, item := range items {
+		if !jsonBool(item, "ncd_specific_analysis") {
+			continue
+		}
+		if key := jsonStr(item, "cloud_project_key"); key != "" {
+			out[key] = jsonStr(item, "branchKey")
+		}
+	}
+	return out
+}
+
+// collectSpecificAnalysisBaselines returns the branches that have a
+// SPECIFIC_ANALYSIS baseline record in the getNewCodeBaselines extract, per
+// source project.
+func collectSpecificAnalysisBaselines(exportDir string, mapping structure.ExtractMapping) map[specificAnalysisProject]map[string]bool {
+	out := make(map[specificAnalysisProject]map[string]bool)
+	if mapping == nil {
+		return out
+	}
+	for item := range structure.ExtractItems(exportDir, mapping, "getNewCodeBaselines") {
+		if !strings.EqualFold(common.ExtractField(item.Data, "ncdType"), ncdTypeSpecificAnalysis) {
+			continue
+		}
+		branch := common.ExtractField(item.Data, "branch")
+		if branch == "" {
+			continue
+		}
+		pk := specificAnalysisProject{item.ServerURL, common.ExtractField(item.Data, "projectKey")}
+		if out[pk] == nil {
+			out[pk] = map[string]bool{}
+		}
+		out[pk][branch] = true
+	}
+	return out
+}
+
+// baselinedByCloudKey re-keys the baselines by cloud project key using the
+// createProjects rows.
+func baselinedByCloudKey(runDir, exportDir string, mapping structure.ExtractMapping) map[string]map[string]bool {
+	base := collectSpecificAnalysisBaselines(exportDir, mapping)
+	out := make(map[string]map[string]bool)
+	if len(base) == 0 {
+		return out
+	}
+	created, _ := common.NewDataStore(runDir).ReadAll("createProjects")
+	for _, p := range created {
+		pk := specificAnalysisProject{common.ExtractField(p, "server_url"), common.ExtractField(p, "key")}
+		if cloudKey := common.ExtractField(p, "cloud_project_key"); cloudKey != "" && base[pk] != nil {
+			out[cloudKey] = base[pk]
+		}
+	}
+	return out
+}
+
 // collectSpecificAnalysisBranches returns, per cloud project key, the sorted
 // branches whose effective new code definition on the source is a specific
-// analysis. A branch with no record of its own inherits the project-level
-// definition. Derived only from the getNewCodePeriods / getBranches extracts
-// and the createProjects rows, so the actual and predictive reports share it.
+// analysis AND for which two analyses are evidenced (see specificEvidence).
+// A branch with no record of its own inherits the project-level definition.
+// The actual and predictive reports share it: predict synthesizes the same
+// setNewCodePeriods markers.
 func collectSpecificAnalysisBranches(runDir, exportDir string, mapping structure.ExtractMapping) map[string][]string {
 	if mapping == nil {
 		return nil
@@ -59,11 +146,21 @@ func collectSpecificAnalysisBranches(runDir, exportDir string, mapping structure
 	}
 	definitions := groupProjectNCDs(items)
 	branchesByProject := specificAnalysisProjectBranches(exportDir, mapping)
+	baselines := collectSpecificAnalysisBaselines(exportDir, mapping)
 	store := common.NewDataStore(runDir)
+	markers := collectSpecificAnalysisMarkers(store)
+	noData, limited := collectBranchNoData(store), collectBranchLimitSkips(store)
 	created, _ := store.ReadAll("createProjects")
 	result := make(map[string][]string)
 	for _, p := range created {
-		cloudKey, names := specificAnalysisForProject(p, definitions, branchesByProject)
+		pk := specificAnalysisProject{common.ExtractField(p, "server_url"), common.ExtractField(p, "key")}
+		cloudKey := common.ExtractField(p, "cloud_project_key")
+		markedBranch, marked := markers[cloudKey]
+		ev := specificEvidence{
+			marked: marked, markedBranch: markedBranch, baselined: baselines[pk],
+			excluded: toSet(noData[cloudKey], limited[cloudKey]),
+		}
+		cloudKey, names := specificAnalysisForProject(p, definitions, branchesByProject, ev)
 		if len(names) > 0 {
 			result[cloudKey] = names
 		}
@@ -99,7 +196,7 @@ func groupProjectNCDs(items []structure.ExtractItem) map[specificAnalysisProject
 // and the branches whose new code is a specific analysis (none when the
 // project has no definition or no cloud key).
 func specificAnalysisForProject(p json.RawMessage, definitions map[specificAnalysisProject]*projectNCD,
-	branchesByProject map[specificAnalysisProject][]string) (string, []string) {
+	branchesByProject map[specificAnalysisProject][]string, ev specificEvidence) (string, []string) {
 	pk := specificAnalysisProject{common.ExtractField(p, "server_url"), common.ExtractField(p, "key")}
 	cloudKey := common.ExtractField(p, "cloud_project_key")
 	def := definitions[pk]
@@ -110,36 +207,67 @@ func specificAnalysisForProject(p json.RawMessage, definitions map[specificAnaly
 	if mainBranch == "" {
 		mainBranch = defaultMainBranch
 	}
-	return cloudKey, specificAnalysisBranchNames(def, branchesByProject[pk], mainBranch)
+	return cloudKey, specificAnalysisBranchNames(def, branchesByProject[pk], mainBranch, ev)
+}
+
+// toSet builds a set from branch name lists.
+func toSet(lists ...[]string) map[string]bool {
+	out := make(map[string]bool)
+	for _, l := range lists {
+		for _, b := range l {
+			out[b] = true
+		}
+	}
+	return out
 }
 
 // specificAnalysisBranchNames lists, sorted, the branches of one project whose
-// effective definition is a specific analysis. known are the project's
-// branches from the getBranches extract; when the project-level definition
-// applies and none are known, the main branch stands in for them.
-func specificAnalysisBranchNames(def *projectNCD, known []string, mainBranch string) []string {
+// effective definition is a specific analysis and that get two analyses. known
+// are the project's branches from the getBranches extract. The main branch
+// (the project-level definition) needs the ncd_specific_analysis marker; any
+// other branch needs a SPECIFIC_ANALYSIS baseline record. Without the evidence
+// the project fell back to the org default and is not listed.
+func specificAnalysisBranchNames(def *projectNCD, known []string, mainBranch string, ev specificEvidence) []string {
+	projectType := def.projectType
+	if projectType == "" {
+		projectType = def.perBranch[mainBranch]
+	}
 	seen := make(map[string]bool)
-	for branch, ncdType := range def.perBranch {
-		if ncdType == ncdTypeSpecificAnalysis {
-			seen[branch] = true
+	if ev.marked {
+		main := ev.markedBranch
+		if main == "" {
+			main = mainBranch
 		}
+		seen[main] = true
 	}
-	if def.projectType == ncdTypeSpecificAnalysis {
-		if len(known) == 0 {
-			known = []string{mainBranch}
-		}
-		for _, branch := range known {
-			if _, own := def.perBranch[branch]; !own {
-				seen[branch] = true
-			}
-		}
-	}
+	addBaselinedBranches(seen, def, known, mainBranch, projectType, ev)
 	names := make([]string, 0, len(seen))
 	for branch := range seen {
-		names = append(names, branch)
+		if !ev.excluded[branch] {
+			names = append(names, branch)
+		}
 	}
 	sort.Strings(names)
 	return names
+}
+
+// addBaselinedBranches adds the non-main branches that carry a baseline record
+// and whose effective definition is a specific analysis: their own override, or
+// the project-level type for a branch with no override of its own.
+func addBaselinedBranches(seen map[string]bool, def *projectNCD, known []string, mainBranch, projectType string, ev specificEvidence) {
+	for branch, ncdType := range def.perBranch {
+		if ncdType == ncdTypeSpecificAnalysis && branch != mainBranch && ev.baselined[branch] {
+			seen[branch] = true
+		}
+	}
+	if projectType != ncdTypeSpecificAnalysis {
+		return
+	}
+	for _, branch := range known {
+		if _, own := def.perBranch[branch]; !own && branch != mainBranch && ev.baselined[branch] {
+			seen[branch] = true
+		}
+	}
 }
 
 // specificAnalysisProjectBranches reads the branch names of every project from

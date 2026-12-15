@@ -6,6 +6,7 @@ package extract
 
 import (
 	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -187,5 +188,168 @@ func TestExtractNewCodeBaselineNoBaselineWritesNothing(t *testing.T) {
 	}
 	if recs := readBaselines(t, e); len(recs) != 0 {
 		t.Errorf("want no record, got %v", recs)
+	}
+}
+
+func TestSelectNCDBaselineTieAndABA(t *testing.T) {
+	same := hhBase
+	tied := []historyPoint{
+		{Date: same, ProjectVersion: "2.0", Key: "k3"},
+		{Date: same, ProjectVersion: "1.0", Key: "k1"},
+		{Date: same, ProjectVersion: "1.0", Key: "k2"},
+	}
+	// Input order must not matter: key order k1,k2,k3 => latest k3 (2.0), baseline k2.
+	for i := 0; i < 3; i++ {
+		rot := append(append([]historyPoint{}, tied[i:]...), tied[:i]...)
+		b, l, ok := selectNCDBaseline(rot, ncdDef{Type: ncdTypePreviousVersion})
+		if !ok || b.Key != "k2" || l.Key != "k3" {
+			t.Fatalf("rotation %d: baseline %q latest %q ok=%v", i, b.Key, l.Key, ok)
+		}
+	}
+	aba := []historyPoint{
+		ncpPoint(0, "A", "a0"), ncpPoint(1, "A", "a1"),
+		ncpPoint(2, "B", "b0"), ncpPoint(3, "B", "b1"),
+		ncpPoint(4, "A", "a2"), ncpPoint(5, "A", "a3"),
+	}
+	b, l, ok := selectNCDBaseline(aba, ncdDef{Type: ncdTypePreviousVersion})
+	if !ok || b.Key != "b1" || l.Key != "a3" {
+		t.Errorf("A,B,A: baseline %q latest %q ok=%v, want b1/a3", b.Key, l.Key, ok)
+	}
+}
+
+// ncpTaskExecutor builds an executor whose store holds one project, its
+// branch list and the given new code definitions, served by handler.
+func ncpTaskExecutor(t *testing.T, handler http.HandlerFunc, ncps, globals []map[string]any) *Executor {
+	t.Helper()
+	srv, e := newSrvExecutor(t, handler)
+	t.Cleanup(srv.Close)
+	write := func(task string, items []map[string]any) {
+		w, err := e.Store.Writer(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			b, _ := json.Marshal(it)
+			if err := w.WriteOne(b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write("getBranches", []map[string]any{{"projectKey": hhProject, "name": hhBranch, "isMain": true}})
+	write("getNewCodePeriods", ncps)
+	write("getGlobalNewCodePeriod", globals)
+	return e
+}
+
+func TestNewCodeBaselinesTaskEndToEnd(t *testing.T) {
+	calls := &hhCalls{}
+	e := ncpTaskExecutor(t, hhServeHistory(calls, []int{0, 10, 20, 30}, nil),
+		[]map[string]any{{"projectKey": hhProject, "branchKey": hhBranch, "type": "PREVIOUS_VERSION"}}, nil)
+	if err := newCodeBaselinesTask()(ctx(t), e); err != nil {
+		t.Fatal(err)
+	}
+	recs := readBaselines(t, e)
+	if len(recs) != 1 {
+		t.Fatalf("want 1 record, got %v", recs)
+	}
+	assertBaselineRecord(t, recs[0], ncdTypePreviousVersion, 20, false)
+	if got := len(calls.analysesQueries()); got != 1 {
+		t.Errorf("analyses calls = %d, want 1 (single page)", got)
+	}
+}
+
+func TestNewCodeBaselinesTaskNoAPICallForOtherTypes(t *testing.T) {
+	for _, typ := range []string{"NUMBER_OF_DAYS", "REFERENCE_BRANCH"} {
+		t.Run(typ, func(t *testing.T) {
+			calls := &hhCalls{}
+			e := ncpTaskExecutor(t, hhServeHistory(calls, []int{0, 10, 20}, nil),
+				[]map[string]any{{"projectKey": hhProject, "branchKey": hhBranch, "type": typ, "value": "7"}}, nil)
+			if err := newCodeBaselinesTask()(ctx(t), e); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(calls.analysesQueries()) + len(calls.measuresFrom()); n != 0 {
+				t.Errorf("%d API calls, want 0", n)
+			}
+			if recs := readBaselines(t, e); len(recs) != 0 {
+				t.Errorf("want no records, got %v", recs)
+			}
+		})
+	}
+}
+
+func TestNewCodeBaselinesTaskNonFatalError(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
+		e := ncpTaskExecutor(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) },
+			[]map[string]any{{"projectKey": hhProject, "branchKey": hhBranch, "type": "PREVIOUS_VERSION"}}, nil)
+		if err := newCodeBaselinesTask()(ctx(t), e); err != nil {
+			t.Fatalf("status %d: non-fatal error must not fail the task: %v", status, err)
+		}
+		if recs := readBaselines(t, e); len(recs) != 0 {
+			t.Errorf("status %d: want no records, got %v", status, recs)
+		}
+	}
+}
+
+func TestNewCodeBaselinesTaskSkipsWithoutDefinitions(t *testing.T) {
+	calls := &hhCalls{}
+	e := ncpTaskExecutor(t, hhServeHistory(calls, []int{0, 10, 20}, nil), nil, nil)
+	if err := newCodeBaselinesTask()(ctx(t), e); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(calls.analysesQueries()); n != 0 {
+		t.Errorf("%d analyses calls, want 0 when no definitions were extracted", n)
+	}
+}
+
+func TestNewCodeBaselinesTaskGlobalDefault(t *testing.T) {
+	calls := &hhCalls{}
+	e := ncpTaskExecutor(t, hhServeHistory(calls, []int{0, 10, 20, 30}, nil),
+		nil, []map[string]any{{"type": "previous_version"}})
+	if err := newCodeBaselinesTask()(ctx(t), e); err != nil {
+		t.Fatal(err)
+	}
+	if recs := readBaselines(t, e); len(recs) != 1 {
+		t.Fatalf("want 1 record from global default, got %v", recs)
+	}
+}
+
+func TestListBaselineCandidatesStopsEarly(t *testing.T) {
+	var pages int
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		pages++
+		analyses := make([]map[string]any, 0, ncdHistoryPageSize)
+		for i := 0; i < ncdHistoryPageSize; i++ {
+			analyses = append(analyses, map[string]any{
+				"key": "k" + itoa(pages*1000+i), "date": hhAPIDate(1000 - pages*600 + i), "projectVersion": "A",
+			})
+		}
+		if pages == 2 { // an older version appears on page 2
+			analyses[0]["projectVersion"] = "B"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"analyses": analyses})
+	}
+	srv, e := newSrvExecutor(t, handler)
+	defer srv.Close()
+	pts, err := listBaselineCandidates(ctx(t), e, hhProject, hhBranch, ncdDef{Type: ncdTypePreviousVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages != 2 || len(pts) != 2*ncdHistoryPageSize {
+		t.Errorf("pages=%d points=%d, want 2 pages and %d points", pages, len(pts), 2*ncdHistoryPageSize)
+	}
+}
+
+func TestNewCodeBaselinesTaskRegistered(t *testing.T) {
+	if !projectDataTaskNames["getNewCodeBaselines"] || !extractProjectDataTasks["getNewCodeBaselines"] {
+		t.Error("getNewCodeBaselines missing from projectDataTaskNames / extractProjectDataTasks")
+	}
+	found := false
+	for _, d := range RegisterAll() {
+		if d.Name == "getNewCodeBaselines" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("getNewCodeBaselines not registered")
 	}
 }

@@ -125,33 +125,72 @@ const SecondsPerProjectIssueSync = 1.4
 // are bound by the Cloud API rate limit, so they are reproducible: at 147
 // projects setProjectGroupPermissions took 313-315s in five of five runs
 // (2.1 s/project; 161-173s at 80 projects), setGlobalSettings 164-172s
-// (1.15 s/project), grantMigrationUserProjectPermissions 57-68s and
-// restoreProfiles 60-66s (0.4 s/project each). importProjectData is far
-// less reproducible (483s-1175s at 147 projects, 1449s-5016s at 80 on a
-// slow target); 6.5 s/project is a middle value for a healthy target.
+// (1.15 s/project) and grantMigrationUserProjectPermissions 57-68s (0.4
+// s/project). importProjectData is far less reproducible (483s-1175s at 147
+// projects, 1449s-5016s at 80 on a slow target); 6.5 s/project is a middle
+// value for a healthy target. syncIssueMetadata is the weakest fit; see
+// SecondsPerProjectIssueSync.
+//
+// importProjectData's estimate is sized, so it does not follow the observed
+// speed factor (see Tracker.taskRemaining), while a run small enough that
+// 6.5 x projects stays under the 472s seed keeps the seed, which does. The two
+// agree wherever the factor is near 1, which the sizing of the tasks above
+// keeps true, so the estimate does not jump at the boundary (about 72
+// projects) by more than the factor's own deviation from 1.
 var SecondsPerProjectTaskSeeds = map[string]float64{
 	"importProjectData":                    6.5,
 	"setProjectGroupPermissions":           2.1,
 	"setGlobalSettings":                    1.15,
 	"grantMigrationUserProjectPermissions": 0.4,
-	"restoreProfiles":                      0.4,
+	"syncIssueMetadata":                    SecondsPerProjectIssueSync,
 }
 
-// ProjectScaledTaskDuration returns name's expected duration for a run
-// with n projects in scope. ok is false, meaning "keep the seeded
-// constant", when name is not project-scaled, n <= 0, or the scaled value
-// would not exceed the constant, so a small run never seeds below its
-// seed.
-func ProjectScaledTaskDuration(name string, n int) (time.Duration, bool) {
-	rate, found := SecondsPerProjectTaskSeeds[name]
-	if !found || n <= 0 {
+// SecondsPerProfileRestore sizes restoreProfiles, which restores one quality
+// profile backup per profile rather than per project: 60-66s for the 66
+// profiles of the instance behind every 147-project run, and 28-94s for the
+// same instance at 80 projects.
+const SecondsPerProfileRestore = 0.95
+
+// scaledTaskDuration is units x rate seconds for name, or ok false, meaning
+// "keep the seeded constant", when there are no units or the scaled value
+// would not exceed the constant, so a small run never seeds below its seed.
+func scaledTaskDuration(name string, units int, rate float64) (time.Duration, bool) {
+	if units <= 0 {
 		return 0, false
 	}
-	scaled := time.Duration(float64(n) * rate * float64(time.Second))
+	scaled := time.Duration(float64(units) * rate * float64(time.Second))
 	if scaled <= ExpectedTaskDuration(name) {
 		return 0, false
 	}
 	return scaled, true
+}
+
+// ProjectScaledTaskDuration returns name's expected duration for a run with n
+// projects in scope. ok is false when name is not project-scaled or the seed
+// is already at least as large (see scaledTaskDuration).
+func ProjectScaledTaskDuration(name string, n int) (time.Duration, bool) {
+	rate, found := SecondsPerProjectTaskSeeds[name]
+	if !found {
+		return 0, false
+	}
+	return scaledTaskDuration(name, n, rate)
+}
+
+// ScaledTaskDurations returns every task whose expected duration this run
+// should override because its size is known up front: the project-scaled ones
+// from the number of projects in scope, restoreProfiles from the number of
+// profiles. Tasks whose seed is already large enough are left out.
+func ScaledTaskDurations(projects, profiles int) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(SecondsPerProjectTaskSeeds)+1)
+	for name := range SecondsPerProjectTaskSeeds {
+		if d, ok := ProjectScaledTaskDuration(name, projects); ok {
+			out[name] = d
+		}
+	}
+	if d, ok := scaledTaskDuration("restoreProfiles", profiles, SecondsPerProfileRestore); ok {
+		out["restoreProfiles"] = d
+	}
+	return out
 }
 
 // ExpectedTaskDuration returns the seeded expected duration for name, or

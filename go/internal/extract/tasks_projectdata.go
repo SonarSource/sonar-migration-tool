@@ -77,7 +77,9 @@ func projectDataTasks() []TaskDef {
 		},
 		{
 			// #696 — baseline analysis for previous-version / specific-analysis
-			// new code. Always on; API calls only for branches that need it.
+			// new code. Always on; the history API is called only for branches whose
+			// resolved new code definition needs a baseline. Skips with a warning
+			// when no new code definitions were extracted.
 			Name:         "getNewCodeBaselines",
 			Editions:     AllEditions,
 			Dependencies: []string{"getProjects", "getBranches", "getNewCodePeriods", "getGlobalNewCodePeriod"},

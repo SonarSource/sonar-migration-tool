@@ -287,6 +287,14 @@ func (t *Tracker) SetExpectedDuration(name string, d time.Duration) {
 	t.overrides[name] = d
 }
 
+// SetExpectedDurations applies SetExpectedDuration to every entry of m, as
+// ScaledTaskDurations returns them. A nil receiver is a no-op.
+func (t *Tracker) SetExpectedDurations(m map[string]time.Duration) {
+	for name, d := range m {
+		t.SetExpectedDuration(name, d)
+	}
+}
+
 // expectedDuration resolves name's expected duration: an explicit
 // SetExpectedDuration override (from the given snapshot copy) first, then
 // the injected seed function. Pure — takes the overrides map as a

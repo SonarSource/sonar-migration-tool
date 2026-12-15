@@ -61,7 +61,7 @@ func TestStampBaselineVersion(t *testing.T) {
 	}{
 		{"differing versions are kept", "1.0", "2.0", "1.0"},
 		{"equal versions get the suffix", "2.0", "2.0", "2.0" + baselineVersionSuffix},
-		{"both empty still become distinguishable", "", "", baselineVersionSuffix},
+		{"both empty gets a name, not a bare suffix", "", "", "ncp-baseline"},
 		{"empty baseline against a real latest is kept", "", "2.0", ""},
 	}
 	for _, tc := range tests {
@@ -289,6 +289,13 @@ type blSettingCall struct{ project, key, value string }
 
 func runBaselineNCPTest(t *testing.T, ncpRecord map[string]any, baselines []map[string]any) (calls []blSettingCall, markers []map[string]any) {
 	t.Helper()
+	return runBaselineNCPTestWith(t, ncpRecord, baselines, nil, "main")
+}
+
+// runBaselineNCPTestWith also seeds getBranches rows and sets the createProjects
+// main_branch (empty to exercise the lookup from getBranches).
+func runBaselineNCPTestWith(t *testing.T, ncpRecord map[string]any, baselines, branches []map[string]any, mainBranch string) (calls []blSettingCall, markers []map[string]any) {
+	t.Helper()
 	var mu sync.Mutex
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/settings/set", func(w http.ResponseWriter, r *http.Request) {
@@ -310,8 +317,11 @@ func runBaselineNCPTest(t *testing.T, ncpRecord map[string]any, baselines []map[
 	if baselines != nil {
 		writeJSONL(filepath.Join(dir, extractRun, baselineExtractTask), baselines)
 	}
+	if branches != nil {
+		writeJSONL(filepath.Join(dir, extractRun, "getBranches"), branches)
+	}
 	pw, _ := e.Store.Writer("createProjects")
-	b, _ := json.Marshal(map[string]any{"key": "proj-sa", "server_url": testServerURL, "sonarcloud_org_key": "org1", "cloud_project_key": "org1_proj-sa", "main_branch": "main"})
+	b, _ := json.Marshal(map[string]any{"key": "proj-sa", "server_url": testServerURL, "sonarcloud_org_key": "org1", "cloud_project_key": "org1_proj-sa", "main_branch": mainBranch})
 	_ = pw.WriteOne(b)
 
 	if err := runSetNewCodePeriods(context.Background(), e); err != nil {
@@ -371,5 +381,109 @@ func TestRunSetNewCodePeriodsSpecificAnalysisWithoutBaselineKeepsOrgDefaultFallb
 	}
 	if _, sa := markers[0]["ncd_specific_analysis"]; sa {
 		t.Errorf("no baseline: the specific-analysis marker must be absent: %+v", markers[0])
+	}
+}
+
+func blBranchRow(name string, isMain bool, analysisDate string) map[string]any {
+	return map[string]any{"projectKey": "proj-sa", "name": name, "isMain": isMain, "type": "LONG", "analysisDate": analysisDate, "serverUrl": testServerURL}
+}
+
+// A baseline the main branch's regular import would drop (dated at or after its
+// last analysis) never lands, so the project must stay on the org default.
+func TestRunSetNewCodePeriodsBaselineThatCannotLandFallsBack(t *testing.T) {
+	for name, date := range map[string]string{"equal to the last analysis": blLatest, "after the last analysis": "2025-01-01T00:00:00Z"} {
+		t.Run(name, func(t *testing.T) {
+			baseline := blRecord("main", ncdTypeSpecificAnalysis, date, blBaseVer, blLatVer)
+			baseline["projectKey"] = "proj-sa"
+			_, markers := runBaselineNCPTestWith(t, blSpecificAnalysisNCP(), []map[string]any{baseline},
+				[]map[string]any{blBranchRow("main", true, blLatest)}, "main")
+			if len(markers) != 1 || markers[0]["ncd_fallback"] != true {
+				t.Fatalf("expected the ncd_fallback marker, got %+v", markers)
+			}
+			if _, sa := markers[0]["ncd_specific_analysis"]; sa {
+				t.Errorf("specific-analysis marker must be absent: %+v", markers[0])
+			}
+		})
+	}
+	t.Run("older than the last analysis lands", func(t *testing.T) {
+		baseline := blRecord("main", ncdTypeSpecificAnalysis, blDate2, blBaseVer, blLatVer)
+		baseline["projectKey"] = "proj-sa"
+		_, markers := runBaselineNCPTestWith(t, blSpecificAnalysisNCP(), []map[string]any{baseline},
+			[]map[string]any{blBranchRow("main", true, blLatest)}, "main")
+		if len(markers) != 1 || markers[0]["ncd_specific_analysis"] != true {
+			t.Fatalf("expected the specific-analysis marker, got %+v", markers)
+		}
+	})
+}
+
+// An empty main_branch must resolve to the real main branch of getBranches, not
+// "master": the baseline is recorded under the real name.
+func TestRunSetNewCodePeriodsEmptyMainBranchUsesGetBranches(t *testing.T) {
+	baseline := blRecord("trunk", ncdTypeSpecificAnalysis, blDate2, blBaseVer, blLatVer)
+	baseline["projectKey"] = "proj-sa"
+	ncp := blSpecificAnalysisNCP()
+	ncp["branchKey"] = "trunk"
+	calls, markers := runBaselineNCPTestWith(t, ncp, []map[string]any{baseline},
+		[]map[string]any{blBranchRow("trunk", true, blLatest), blBranchRow("dev", false, blLatest)}, "")
+	if len(calls) != 2 || calls[1].value != "previous_version" {
+		t.Fatalf("settings calls = %+v", calls)
+	}
+	if len(markers) != 1 || markers[0]["ncd_specific_analysis"] != true {
+		t.Fatalf("expected the specific-analysis marker, got %+v", markers)
+	}
+}
+
+func TestSourceMainBranch(t *testing.T) {
+	tgt := newHistTarget(t, 0)
+	if got := sourceMainBranch(tgt.e, testServerURL, projMain); got != "" {
+		t.Errorf("no getBranches rows: got %q, want empty", got)
+	}
+}
+
+// A branch whose own NCD differs from the project-wide one gets no baseline.
+func TestMigrateBranchHistoryNonMainBranchWithDifferingNCDGetsNoBaseline(t *testing.T) {
+	tgt := newHistTarget(t, 0)
+	tgt.e.MigrateHistory = false
+	writeJSONL(filepath.Join(tgt.e.ExportDir, extractRun, "getNewCodePeriods"), []map[string]any{
+		{"projectKey": projMain, "branchKey": "", "type": "NUMBER_OF_DAYS", "value": "30", "serverUrl": testServerURL},
+		{"projectKey": projMain, "branchKey": branchDev, "type": "PREVIOUS_VERSION", "serverUrl": testServerURL},
+	})
+	blSeed(tgt.e, blRecord(branchDev, "PREVIOUS_VERSION", blDate2, blBaseVer, blLatVer))
+	migrateBranchHistory(context.Background(), tgt.e, histBranchContext(), branchInfo{Name: branchDev, LastAnalysisDate: mustTime(t, blLatest)}, branchDev)
+	if n := tgt.rec.total(); n != 0 {
+		t.Errorf("expected no call, got %d: %v", n, tgt.rec.sequence())
+	}
+}
+
+// A specific-analysis baseline that does not land puts the NCD back on the org
+// default; one that lands, or is already on the target, leaves it alone.
+func TestMigrateBranchHistorySpecificAnalysisBaselineRevertsWhenItDoesNotLand(t *testing.T) {
+	const settings = "/api/settings/set"
+	tests := []struct {
+		name         string
+		date         string
+		target       string
+		wantSettings int
+		wantSubmits  int
+	}{
+		{"dropped: dated at the regular import", blLatest, "", 2, 0},
+		{"landed", blDate2, "", 0, 1},
+		{"already on the target", blDate2, blDate2, 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tgt := newHistTarget(t, 0)
+			tgt.e.MigrateHistory = false
+			blSeed(tgt.e, blRecord(branchMain, ncdTypeSpecificAnalysis, tc.date, blBaseVer, blLatVer))
+			bctx := histBranchContext()
+			if tc.target != "" {
+				bctx.TargetAnalysisDates = map[string]time.Time{branchMain: mustTime(t, tc.target)}
+			}
+			migrateBranchHistory(context.Background(), tgt.e, bctx, blBranch(), branchMain)
+			if got := tgt.rec.count(settings); got != tc.wantSettings {
+				t.Errorf("settings calls = %d, want %d: %v", got, tc.wantSettings, tgt.rec.sequence())
+			}
+			blWantSubmissions(t, tgt.rec, tc.wantSubmits)
+		})
 	}
 }

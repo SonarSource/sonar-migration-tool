@@ -17,12 +17,9 @@ const pushAnalysesTask = "pushAnalyses"
 // projectHistoryPointTotal's branch pipeline so the count agrees with what the
 // real import attempts.
 //
-// A branch whose new code is "previous version" or a specific analysis gets a
-// second, baseline analysis (#696), pushed whether or not --migrate_history is
-// on, so it counts one more. Where the baseline lands on the same instant as a
-// history point it replaces that point rather than adding one, so the total
-// can be one high for such a branch; that only leaves the counter a unit short
-// of its total, which the task's completion closes.
+// A previous-version or specific-analysis new code period needs a second,
+// baseline analysis (#696); that push is counted where it is made, so this
+// total gains it once that change lands.
 func projectAnalysisTotal(e *Executor) int {
 	projects, err := readExtractItems(e, "getProjects")
 	if err != nil || len(projects) == 0 {
@@ -41,9 +38,6 @@ func projectAnalysisTotal(e *Executor) int {
 		for _, b := range historyEligibleBranches(e, p.ServerURL, serverKey) {
 			total++
 			total += history[extractScope{ServerURL: p.ServerURL, ProjectKey: serverKey, Branch: b.Name}]
-			if hasNewCodeBaseline(e, p.ServerURL, serverKey, b.Name) {
-				total++
-			}
 		}
 	}
 	return total

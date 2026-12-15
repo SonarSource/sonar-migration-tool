@@ -1281,6 +1281,9 @@ func toPredictiveTense(s string, predictive bool) string {
 		{"have been applied", pdfWillBeApplied},
 		{"has been ", "will be "},
 		{"have been ", "will be "},
+		// #696 specific-analysis lines.
+		{"Two analyses are migrated instead", "Two analyses will be migrated instead"},
+		{"are migrated as near full migration", "will be migrated as near full migration"},
 		{"was turned off", "will be turned off"},
 		{"was turned on", "will be turned on"},
 		{"was disabled", "will be disabled"},

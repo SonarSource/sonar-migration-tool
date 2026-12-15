@@ -42,13 +42,16 @@ func CollectSummary(runDir, exportDir string) (*MigrationSummary, error) {
 
 	projectDataMap := collectProjectData(store)
 	ncdFallbackMap := collectNCDFallback(store)
-	ncdBranchOverrideSet := collectNCDBranchOverrides(store)
+	extractMapping, _ := structure.GetUniqueExtracts(exportDir)
+	// #696 — a non-main branch whose own specific-analysis new code has a
+	// migrated baseline is approximated with two analyses, not dropped.
+	baselinedBranches := baselinedByCloudKey(runDir, exportDir, extractMapping)
+	ncdBranchOverrideSet := collectNCDBranchOverrides(store, baselinedBranches)
 	slbHintSet := collectSLBHints(store)
 	syncStatsMap := collectSyncStats(store)
 	branchSourcePurgedMap := collectBranchSourcePurged(store)
 	branchLimitSkippedMap := collectBranchLimitSkips(store)
 	branchNoDataMap := collectBranchNoData(store)
-	extractMapping, _ := structure.GetUniqueExtracts(exportDir)
 	// #696 — branches whose new code is a specific analysis (not supported on
 	// SonarQube Cloud): the project is Near Full Migration at best.
 	specificAnalysisMap := collectSpecificAnalysisBranches(runDir, exportDir, extractMapping)
@@ -246,8 +249,10 @@ func collectProjectKeyReport(store *common.DataStore, pattern string) *ProjectKe
 //     no per-branch NCD concept, so any branch-level override on SQS
 //     is dropped (#134).
 //   - Project new-code-definition types not supported on SonarQube
-//     Cloud — currently reference_branch and specific_analysis. The
-//     migrated project is left with the org default (#135).
+//     Cloud — reference_branch, and specific_analysis when its baseline
+//     analysis is unavailable. The migrated project is left with the org
+//     default (#135). A specific analysis whose baseline is migrated is
+//     reported by its own bullet instead (#696).
 //   - Source responses SonarQube truncated during extraction — one
 //     bullet per (task, cause), each naming the exact count that could
 //     not be retrieved, so the loss is stated rather than implied by a
@@ -495,6 +500,7 @@ func collectNCDLimitations(runDir, exportDir string, mapping structure.ExtractMa
 	store := common.NewDataStore(runDir)
 	createdProjects, _ := store.ReadAll("createProjects")
 	mainBranchByKey := make(map[string]string, len(createdProjects))
+	cloudKeyBySource := make(map[string]string, len(createdProjects))
 	for _, p := range createdProjects {
 		server := common.ExtractField(p, "server_url")
 		key := common.ExtractField(p, "key")
@@ -503,7 +509,12 @@ func collectNCDLimitations(runDir, exportDir string, mapping structure.ExtractMa
 			main = "master"
 		}
 		mainBranchByKey[server+key] = main
+		cloudKeyBySource[server+key] = common.ExtractField(p, "cloud_project_key")
 	}
+	// #696 — specific-analysis projects whose baseline is migrated are not
+	// org-default fallbacks (they get their own limitation bullet).
+	specificMarked := collectSpecificAnalysisMarkers(store)
+	baselined := baselinedByCloudKey(runDir, exportDir, mapping)
 
 	// SQS's /api/new_code_periods/list returns one record per (project,
 	// branch). The `inherited` flag is BRANCH-level — it tells you the
@@ -536,14 +547,18 @@ func collectNCDLimitations(runDir, exportDir string, mapping structure.ExtractMa
 		}
 
 		if branch != "" && branch != mainBranch {
-			if !inherited {
+			if !inherited && !branchOverrideApproximated(baselined, cloudKeyBySource[item.ServerURL+projectKey], branch, ncdType) {
 				perBranch++
 			}
 			continue
 		}
-		if _, supported := sqcNewCodeTypes[ncdType]; !supported {
-			unsupportedTypeProjects[item.ServerURL+projectKey] = true
+		if _, supported := sqcNewCodeTypes[ncdType]; supported {
+			continue
 		}
+		if _, ok := specificMarked[cloudKeyBySource[item.ServerURL+projectKey]]; ok && strings.EqualFold(ncdType, ncdTypeSpecificAnalysis) {
+			continue
+		}
+		unsupportedTypeProjects[item.ServerURL+projectKey] = true
 	}
 
 	var out []string
@@ -557,10 +572,18 @@ func collectNCDLimitations(runDir, exportDir string, mapping structure.ExtractMa
 		out = append(out, fmt.Sprintf(
 			"SonarQube Cloud does not support the reference_branch or specific_analysis "+
 				"new-code-definition types; %d project(s) were migrated with the SonarQube "+
-				"Cloud organization default instead.",
+				"Cloud organization default instead (a specific analysis whose baseline analysis "+
+				"is no longer available also falls back to it).",
 			len(unsupportedTypeProjects)))
 	}
 	return out
+}
+
+// branchOverrideApproximated reports whether a non-main branch's own
+// specific-analysis new code is approximated by two analyses on the target
+// (#696): its baseline was extracted, so the branch is not simply dropped.
+func branchOverrideApproximated(baselined map[string]map[string]bool, cloudKey, branch, ncdType string) bool {
+	return cloudKey != "" && strings.EqualFold(ncdType, ncdTypeSpecificAnalysis) && baselined[cloudKey][branch]
 }
 
 // sqcNewCodeTypes mirrors the migrate-side sqcNewCodeType map in
@@ -1812,7 +1835,11 @@ func ncdTypeLabel(sqsType string) string {
 // Cloud has no per-branch NCD; those branches silently fall back to
 // the project-level NCD, so the report should flag the project as
 // Partial (#240 follow-up).
-func collectNCDBranchOverrides(store *common.DataStore) map[string]bool {
+//
+// Records for a branch with its own specific-analysis new code whose baseline
+// was migrated (baselined, per cloud key) are not overrides in this sense: the
+// branch gets two analyses (#696).
+func collectNCDBranchOverrides(store *common.DataStore, baselined map[string]map[string]bool) map[string]bool {
 	items, err := store.ReadAll("setNewCodePeriods")
 	if err != nil || len(items) == 0 {
 		return nil
@@ -1823,6 +1850,9 @@ func collectNCDBranchOverrides(store *common.DataStore) map[string]bool {
 			continue
 		}
 		cloudKey := jsonStr(item, "cloud_project_key")
+		if branchOverrideApproximated(baselined, cloudKey, jsonStr(item, "branch"), jsonStr(item, "source_ncd_type")) {
+			continue
+		}
 		if cloudKey != "" {
 			result[cloudKey] = true
 		}

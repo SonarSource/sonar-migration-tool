@@ -12,9 +12,8 @@ import (
 )
 
 // TestProjectAnalysisTotal covers #718's upfront count: one analysis per
-// eligible branch, one more for a branch with a new code baseline (#696), plus
-// the replayable history points of each branch when --migrate_history is on —
-// all from extracted data, with no API calls.
+// eligible branch, plus the replayable history points of each branch when
+// --migrate_history is on — all from extracted data, with no API calls.
 func TestProjectAnalysisTotal(t *testing.T) {
 	dir := t.TempDir()
 	writeExtractMetaJSON(t, dir, extractRun, testServerURL)
@@ -33,11 +32,6 @@ func TestProjectAnalysisTotal(t *testing.T) {
 		histRecord("proj2", "main", "2025-01-01T00:00:00+0000", "2.0", "50"),
 		histRecord("proj2", "feature", "2025-01-15T00:00:00+0000", "2.0-dev", "55"),
 	})
-	// One branch's new code is "previous version": extract recorded the
-	// baseline analysis it needs a second scan for (#696).
-	writeJSONL(filepath.Join(dir, extractRun, "getNewCodeBaselines"), []map[string]any{
-		blRecord("main", "PREVIOUS_VERSION", "2024-12-01T00:00:00+0000", "0.9", "1.1"),
-	})
 
 	cloudSrv := newMockCloudServer()
 	t.Cleanup(cloudSrv.Close)
@@ -46,12 +40,12 @@ func TestProjectAnalysisTotal(t *testing.T) {
 	e := newTestExecutor(cloudSrv, apiSrv, dir)
 
 	e.MigrateHistory = false
-	if got := projectAnalysisTotal(e); got != 4 {
-		t.Errorf("history off: total = %d, want 4 (3 branches + 1 new code baseline)", got)
+	if got := projectAnalysisTotal(e); got != 3 {
+		t.Errorf("history off: total = %d, want 3 (one regular analysis per branch)", got)
 	}
 	e.MigrateHistory = true
-	if got := projectAnalysisTotal(e); got != 8 {
-		t.Errorf("history on: total = %d, want 8 (3 branches + 1 baseline + 4 history points)", got)
+	if got := projectAnalysisTotal(e); got != 7 {
+		t.Errorf("history on: total = %d, want 7 (3 regular + 4 history points)", got)
 	}
 }
 
