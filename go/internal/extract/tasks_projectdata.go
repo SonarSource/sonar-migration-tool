@@ -182,8 +182,8 @@ func projectHotspotsFullTask() func(ctx context.Context, e *Executor) error {
 			func(ctx context.Context, projectKey, branch string, w *ChunkWriter) error {
 				baseParams := func() url.Values {
 					p := url.Values{
-						hotspotsProjectParam(e.Version): {projectKey},
-						"ps":                            {"500"},
+						hotspotsProjectParam(e.Edition, e.Version): {projectKey},
+						"ps": {"500"},
 					}
 					if branch != "" {
 						p.Set("branch", branch)

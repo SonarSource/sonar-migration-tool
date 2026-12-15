@@ -97,7 +97,11 @@ type organizationParamTransport struct {
 
 func (t organizationParamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	q := req.URL.Query()
-	if q.Get("organization") != "" {
+	// A component-scoped request already names its organization through the
+	// component, and api/settings/values answers 400 "component and
+	// organization parameters can't be used together" when both are sent,
+	// which would stop getProjectSettings and getNewCodePeriods.
+	if q.Get("organization") != "" || q.Get("component") != "" {
 		return t.base.RoundTrip(req)
 	}
 	clone := req.Clone(req.Context())
@@ -145,7 +149,8 @@ var cloudSourceUnsupportedTasks = map[string]string{
 
 // cloudSourceRegistry builds the extract registry for a SonarQube Cloud
 // source from the full registry: the Enterprise-edition task set, without
-// cloudSourceUnsupportedTasks, with cloudSourceReplacementTasks swapped in.
+// cloudSourceUnsupportedTasks, with cloudSourceReplacementTasks swapped in,
+// and every task tolerant of HTTP 403 (skipForbiddenOnCloud).
 func cloudSourceRegistry(full map[string]*TaskDef) map[string]*TaskDef {
 	reg := FilterByEdition(full, EditionEnterprise)
 	for name, reason := range cloudSourceUnsupportedTasks {
@@ -158,7 +163,32 @@ func cloudSourceRegistry(full map[string]*TaskDef) map[string]*TaskDef {
 		d := def
 		reg[d.Name] = &d
 	}
+	skipForbiddenOnCloud(reg)
 	return reg
+}
+
+// skipForbiddenOnCloud wraps every task in reg so that an HTTP 403 is logged
+// and the task skipped instead of failing the whole extract. A project-scoped
+// transfer out of a SonarQube Cloud organization can be run by a member who
+// is not an organization admin; the admin-only organization data (groups,
+// permission templates, global permissions, webhooks) is then unreadable,
+// and it is not needed to move a project. Every skip is logged as a warning.
+func skipForbiddenOnCloud(reg map[string]*TaskDef) {
+	for _, def := range reg {
+		run, name := def.Run, def.Name
+		if run == nil {
+			continue
+		}
+		def.Run = func(ctx context.Context, e *Executor) error {
+			err := run(ctx, e)
+			if err != nil && common.IsHTTPError(err, http.StatusForbidden) {
+				e.Logger.Warn("task skipped: the SonarQube Cloud source token lacks permission",
+					"task", name, "err", err)
+				return nil
+			}
+			return err
+		}
+	}
 }
 
 // cloudSourceReplacementTasks returns the SonarQube Cloud versions of the
@@ -168,6 +198,8 @@ func cloudSourceRegistry(full map[string]*TaskDef) map[string]*TaskDef {
 func cloudSourceReplacementTasks() []TaskDef {
 	editions := []Edition{EditionCloud}
 	return []TaskDef{
+		{Name: "getProjects", Editions: editions,
+			Run: cloudProjectsTask},
 		{Name: "getProjectDetails", Editions: editions, Dependencies: []string{"getProjects", "getBranches"},
 			Run: cloudProjectDetailsTask},
 		{Name: "getBindings", Editions: editions, Dependencies: []string{"getProjectDetails"},
@@ -179,6 +211,118 @@ func cloudSourceReplacementTasks() []TaskDef {
 		{Name: "getGlobalNewCodePeriod", Editions: editions,
 			Run: cloudGlobalNewCodePeriodTask},
 	}
+}
+
+// cloudProjectsTask is getProjects for a SonarQube Cloud source. SonarQube
+// Cloud's api/projects/search returns only the private projects the caller
+// can access, never the public ones, so a public project would silently drop
+// out of the extract (or fail --project_key_regexp resolution). The keys come
+// from e.ProjectKeys, or from api/components/search for a whole-organization
+// extract, and every key api/projects/search left out is read with
+// api/components/show and written in the api/projects/search item shape. A
+// key that does not exist (404) or cannot be read (403) is left out.
+func cloudProjectsTask(ctx context.Context, e *Executor) error {
+	const taskName = "getProjects"
+	if err := acquireSem(ctx, e.Sem); err != nil {
+		return fmt.Errorf(taskErrFmt, taskName, err)
+	}
+	defer func() { <-e.Sem }()
+
+	wanted := e.ProjectKeys
+	if len(wanted) == 0 {
+		keys, err := listCloudProjectKeys(ctx, e.Raw)
+		if err != nil {
+			return fmt.Errorf(taskErrFmt, taskName, err)
+		}
+		wanted = keys
+	}
+	opts := PaginatedOpts{Path: "api/projects/search", ResultKey: "components"}
+	if len(e.ProjectKeys) > 0 {
+		opts.Params = url.Values{"projects": {strings.Join(e.ProjectKeys, ",")}}
+	}
+	items, err := e.Raw.GetPaginated(ctx, opts)
+	if err != nil {
+		return fmt.Errorf(taskErrFmt, taskName, err)
+	}
+	found := make(map[string]bool, len(items))
+	for _, it := range items {
+		found[extractField(it, "key")] = true
+	}
+	for _, key := range wanted {
+		if found[key] {
+			continue
+		}
+		item, err := cloudProjectFromComponent(ctx, e.Raw, key)
+		if err != nil {
+			if isNonFatalHTTPErr(err) {
+				e.Logger.Warn(taskName+": project not readable on the SonarQube Cloud source",
+					"project", key, "err", err)
+				continue
+			}
+			return fmt.Errorf(taskErrFmt, taskName, err)
+		}
+		items = append(items, item)
+	}
+	w, err := e.Store.Writer(taskName)
+	if err != nil {
+		return err
+	}
+	return w.WriteChunk(enrichAll(items, map[string]any{"serverUrl": e.ServerURL}))
+}
+
+// cloudProjectFromComponent reads one project with api/components/show and
+// returns it in the api/projects/search item shape.
+func cloudProjectFromComponent(ctx context.Context, raw *RawClient, key string) (json.RawMessage, error) {
+	body, err := raw.Get(ctx, "api/components/show", url.Values{"component": {key}})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Component struct {
+			Key          string `json:"key"`
+			Name         string `json:"name"`
+			Organization string `json:"organization"`
+			Qualifier    string `json:"qualifier"`
+			Visibility   string `json:"visibility"`
+			AnalysisDate string `json:"analysisDate"`
+		} `json:"component"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("decoding api/components/show for %s: %w", key, err)
+	}
+	c := resp.Component
+	item := map[string]any{
+		"key":          c.Key,
+		"name":         c.Name,
+		"organization": c.Organization,
+		"qualifier":    c.Qualifier,
+		"visibility":   c.Visibility,
+	}
+	if c.AnalysisDate != "" {
+		item["lastAnalysisDate"] = c.AnalysisDate
+	}
+	return json.Marshal(item)
+}
+
+// listCloudProjectKeys lists every project key of the SonarQube Cloud source
+// organization, public ones included. api/projects/search would miss the
+// public projects.
+func listCloudProjectKeys(ctx context.Context, raw *RawClient) ([]string, error) {
+	items, err := raw.GetPaginated(ctx, PaginatedOpts{
+		Path:      "api/components/search",
+		Params:    url.Values{"qualifiers": {"TRK"}},
+		ResultKey: "components",
+	})
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		if k := extractField(it, "key"); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys, nil
 }
 
 // cloudGlobalNewCodePeriodTask writes no record: api/new_code_periods does not

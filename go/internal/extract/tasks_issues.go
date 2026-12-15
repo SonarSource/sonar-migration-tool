@@ -25,8 +25,10 @@ var (
 // hotspotsProjectParam returns the parameter name /api/hotspots/search
 // expects for the project filter. SonarQube Server 9.9 requires
 // "projectKey"; 10.x and later renamed it to "project". Issue #278.
-func hotspotsProjectParam(version common.Version) string {
-	if version.Less(sqs10) {
+// SonarQube Cloud still requires "projectKey" and answers 400 to "project",
+// although its source version (cloudSourceVersion) is set past 10 (#552).
+func hotspotsProjectParam(edition Edition, version common.Version) string {
+	if edition == EditionCloud || version.Less(sqs10) {
 		return "projectKey"
 	}
 	return "project"
@@ -53,7 +55,7 @@ func safeHotspotsTask() func(ctx context.Context, e *Executor) error {
 			func(ctx context.Context, item json.RawMessage, w *ChunkWriter) error {
 				key := extractField(item, "key")
 				raw, err := e.Raw.Get(ctx, "api/hotspots/search",
-					url.Values{hotspotsProjectParam(e.Version): {key}, "status": {"REVIEWED"}, "resolution": {"SAFE"}, "ps": {"1"}})
+					url.Values{hotspotsProjectParam(e.Edition, e.Version): {key}, "status": {"REVIEWED"}, "resolution": {"SAFE"}, "ps": {"1"}})
 				if err != nil {
 					return err
 				}

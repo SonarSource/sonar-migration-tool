@@ -30,15 +30,17 @@ func TestOrganizationParamTransport(t *testing.T) {
 	defer srv.Close()
 
 	client := withOrganizationParam(srv.Client(), "source-org")
-	for _, path := range []string{"/api/projects/search?p=1", "/api/rules/search?organization=other"} {
+	for _, path := range []string{"/api/projects/search?p=1", "/api/rules/search?organization=other", "/api/settings/values?component=k"} {
 		resp, err := client.Get(srv.URL + path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
 		}
 		resp.Body.Close()
 	}
-	if len(seen) != 2 || seen[0] != "source-org" || seen[1] != "other" {
-		t.Errorf("organization params = %v, want [source-org other]", seen)
+	// A component-scoped request gets no organization: SonarQube Cloud's
+	// api/settings/values rejects component and organization together.
+	if len(seen) != 3 || seen[0] != "source-org" || seen[1] != "other" || seen[2] != "" {
+		t.Errorf("organization params = %v, want [source-org other \"\"]", seen)
 	}
 	if srv.Client().Transport == client.Transport {
 		t.Error("withOrganizationParam must not modify the client it is given")
@@ -146,14 +148,23 @@ func TestRewriteRepositoryOwner(t *testing.T) {
 }
 
 // fakeCloudSource serves the SonarQube Cloud endpoints the replacement tasks
-// call, and fails the test on a request without organization=source-org.
+// call. Like SonarQube Cloud, it answers 400 to a component-scoped request
+// that also carries organization (api/settings/values rejects the two
+// together), and it fails the test on any other request without
+// organization=source-org.
 func fakeCloudSource(t *testing.T) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("organization") != "source-org" {
+		component := r.URL.Query().Get("component")
+		org := r.URL.Query().Get("organization")
+		switch {
+		case component != "" && org != "":
+			t.Errorf("%s called with both component and organization", r.URL.Path)
+			http.Error(w, `{"errors":[{"msg":"component and organization parameters can't be used together"}]}`, http.StatusBadRequest)
+			return
+		case component == "" && org != "source-org":
 			t.Errorf("%s called without organization=source-org", r.URL.Path)
 		}
-		component := r.URL.Query().Get("component")
 		switch r.URL.Path {
 		case "/api/navigation/component":
 			body := map[string]any{"key": component, "organization": "source-org"}
@@ -303,5 +314,95 @@ func TestLoadExtractConfigFileCloudSource(t *testing.T) {
 	}
 	if cfg.RepositoryOwnerMap["SonarSource"] != "Sonar-Private" {
 		t.Errorf("RepositoryOwnerMap = %v", cfg.RepositoryOwnerMap)
+	}
+}
+
+// cloudTestExecutor returns an EditionCloud executor reading from srv.
+func cloudTestExecutor(t *testing.T, srv *httptest.Server, projectKeys []string) *Executor {
+	t.Helper()
+	return &Executor{
+		Raw:         common.NewRawClient(withOrganizationParam(srv.Client(), "source-org"), srv.URL+"/"),
+		Store:       NewDataStore(t.TempDir()),
+		ServerURL:   "https://sonarcloud.example/",
+		Edition:     EditionCloud,
+		Version:     cloudSourceVersion,
+		Logger:      slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})),
+		Sem:         make(chan struct{}, 2),
+		ProjectKeys: projectKeys,
+	}
+}
+
+// SonarQube Cloud's api/projects/search never returns public projects;
+// getProjects must fill them in from api/components/show.
+func TestCloudProjectsTaskIncludesPublicProjects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/projects/search":
+			json.NewEncoder(w).Encode(map[string]any{
+				"paging":     map[string]any{"pageIndex": 1, "pageSize": 500, "total": 1},
+				"components": []map[string]any{{"key": "private-p", "name": "Private", "visibility": "private"}},
+			})
+		case "/api/components/search":
+			json.NewEncoder(w).Encode(map[string]any{
+				"paging":     map[string]any{"pageIndex": 1, "pageSize": 500, "total": 3},
+				"components": []map[string]any{{"key": "private-p"}, {"key": "public-p"}, {"key": "gone-p"}},
+			})
+		case "/api/components/show":
+			if r.URL.Query().Get("component") != "public-p" {
+				http.Error(w, `{"errors":[{"msg":"not found"}]}`, http.StatusNotFound)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"component": map[string]any{
+				"key": "public-p", "name": "Public", "organization": "source-org", "qualifier": "TRK",
+				"visibility": "public", "analysisDate": "2026-12-14T04:15:19+0000",
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	for _, keys := range [][]string{{"private-p", "public-p", "gone-p"}, nil} {
+		e := cloudTestExecutor(t, srv, keys)
+		if err := cloudProjectsTask(context.Background(), e); err != nil {
+			t.Fatalf("cloudProjectsTask(keys=%v): %v", keys, err)
+		}
+		got := readRecords(t, e, "getProjects")
+		if len(got) != 2 || got["private-p"] == nil || got["public-p"] == nil {
+			t.Fatalf("keys=%v: projects = %v, want private-p and public-p", keys, got)
+		}
+		if got["public-p"]["visibility"] != "public" || got["public-p"]["lastAnalysisDate"] != "2026-12-14T04:15:19+0000" {
+			t.Errorf("keys=%v: public project record = %v", keys, got["public-p"])
+		}
+	}
+}
+
+func TestSkipForbiddenOnCloud(t *testing.T) {
+	forbidden := &common.HTTPError{StatusCode: http.StatusForbidden}
+	other := &common.HTTPError{StatusCode: http.StatusInternalServerError}
+	reg := map[string]*TaskDef{
+		"forbidden": {Name: "forbidden", Run: func(context.Context, *Executor) error { return forbidden }},
+		"other":     {Name: "other", Run: func(context.Context, *Executor) error { return other }},
+	}
+	skipForbiddenOnCloud(reg)
+	e := &Executor{Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))}
+	if err := reg["forbidden"].Run(context.Background(), e); err != nil {
+		t.Errorf("a 403 must skip the task, got %v", err)
+	}
+	if err := reg["other"].Run(context.Background(), e); err == nil {
+		t.Error("a non-403 error must still fail the task")
+	}
+}
+
+func TestRecordSkippedKeepsProjectOnCloudSource(t *testing.T) {
+	e := &Executor{Edition: EditionCloud, Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))}
+	e.RecordSkipped("p")
+	if e.IsSkipped("p") {
+		t.Error("a SonarQube Cloud source must keep a project whose admin-only data is unreadable")
+	}
+	e.Edition = EditionEnterprise
+	e.RecordSkipped("p")
+	if !e.IsSkipped("p") {
+		t.Error("a SonarQube Server source must still skip the project")
 	}
 }

@@ -94,10 +94,14 @@ func TestHotspotsProjectParam(t *testing.T) {
 		{"2026.4.0.123541", "project"},
 	}
 	for _, tc := range cases {
-		got := hotspotsProjectParam(common.ParseVersion(tc.version))
+		got := hotspotsProjectParam(EditionEnterprise, common.ParseVersion(tc.version))
 		if got != tc.want {
 			t.Errorf("version %q: got %q, want %q", tc.version, got, tc.want)
 		}
+	}
+	// SonarQube Cloud keeps "projectKey" whatever the assumed version (#552).
+	if got := hotspotsProjectParam(EditionCloud, cloudSourceVersion); got != "projectKey" {
+		t.Errorf("SonarQube Cloud source: got %q, want projectKey", got)
 	}
 }
 

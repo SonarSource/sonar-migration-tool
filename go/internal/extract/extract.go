@@ -237,7 +237,19 @@ type Executor struct {
 }
 
 // RecordSkipped marks a project as skipped due to insufficient privileges.
+//
+// On a SonarQube Cloud source (EditionCloud) it does not: a member who can
+// browse a project but not administer it gets 404 "Project doesn't exist"
+// from admin-only project endpoints such as api/permissions/groups, and
+// skipping the project there would drop its source code and issues, which
+// the member can read. The admin-only data is still left out by the request
+// that failed.
 func (e *Executor) RecordSkipped(projectKey string) {
+	if e.Edition == EditionCloud {
+		e.Logger.Debug("project kept: SonarQube Cloud source, admin-only data unreadable",
+			"project", projectKey)
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.skippedProjects == nil {
@@ -557,6 +569,10 @@ func ListAllProjectKeys(ctx context.Context, cfg ExtractConfig) ([]string, error
 	_, raw, _, _, err := initClient(ctx, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.isCloudSource() {
+		// api/projects/search misses public projects on SonarQube Cloud.
+		return listCloudProjectKeys(ctx, raw)
 	}
 	items, err := raw.GetPaginated(ctx, PaginatedOpts{
 		Path:      "api/projects/search",
