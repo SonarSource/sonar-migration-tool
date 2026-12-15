@@ -134,7 +134,10 @@ type MigrateConfig struct {
 	EnterpriseKey string
 	Edition       string // "enterprise", "developer", etc.
 	URL           string // Cloud URL (default: https://sonarcloud.io/)
-	RunID         string // Resume a prior run
+	// APIURL overrides the SonarQube Cloud API host (api.sonarcloud.io for
+	// sonarcloud.io). Empty derives it from URL; see cloudAPIURL.
+	APIURL string
+	RunID  string // Resume a prior run
 	// Concurrency, if set (via --concurrency or the config file's
 	// "concurrency" field), is only the STARTING point the dynamic
 	// ConcurrencyLimiter seeds from — it is always re-evaluated every 30s
@@ -780,7 +783,7 @@ func newConcurrencyLimiter(concurrency int, apiMaxRatePerMin int, logger *slog.L
 // full HTTP request/response logging into each one.
 func newMigrateClients(cfg MigrateConfig, logger *slog.Logger, reqLog *requestLogWriter) *migrateClients {
 	cloudURL := cfg.URL
-	apiURL := strings.Replace(cloudURL, "https://", "https://api.", 1)
+	apiURL := cloudAPIURL(cloudURL, cfg.APIURL)
 
 	retryLog := func(method, url string, status, attempt, total int) {
 		logger.Warn("retrying request",

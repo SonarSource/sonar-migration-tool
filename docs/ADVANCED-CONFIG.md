@@ -96,6 +96,7 @@ Only `source.url` / `source.token` (for `extract`) and `target.url` / `target.to
 | Parameter | CLI flag | Default | Required | Role |
 |---|---|---|:--:|---|
 | `target.url` | `--target_url` | — | ✅ | SonarQube Cloud base URL (e.g. `https://sonarcloud.io/`). |
+| `target.api_url` | — | `api.` + the `target.url` host | No | SonarQube Cloud API base URL (enterprise, analysis and v2 organization endpoints). Set it when the API is not at `api.<url host>`, e.g. `https://api.sc-dev20.io/` for a Dev20 target at `https://dev20.sc-dev20.io`. |
 | `target.token` | `--target_token` | — | ✅ | SonarQube Cloud user token (enterprise + org admin scope). |
 | `target.enterprise_key` | `--enterprise_key` | `null` | No¹ | SonarQube Cloud enterprise key. ¹Required for any enterprise-scoped endpoint (portfolios, org listings, etc.). |
 | `target.edition` | `--edition` | `enterprise` | No | SonarQube Cloud edition: `enterprise`, `team`, or `foss`. |

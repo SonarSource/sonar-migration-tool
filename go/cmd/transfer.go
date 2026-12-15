@@ -269,6 +269,7 @@ type transferConfig struct {
 	sourceToken         string
 	projectKey          string
 	targetURL           string
+	targetAPIURL        string
 	targetToken         string
 	defaultOrganization string
 	projectKeyPattern   string
@@ -478,6 +479,7 @@ func loadTransferFileDefaults(path string) (transferConfig, error) {
 	cfg.repositoryOwnerMap = extractCfg.RepositoryOwnerMap
 	cfg.projectKey = common.ResolveDeprecatedProjectKey(overlay.ProjectKey, overlay.ProjectKeyRegexp)
 	cfg.targetURL = migrateCfg.URL
+	cfg.targetAPIURL = migrateCfg.APIURL
 	cfg.targetToken = migrateCfg.Token
 	cfg.enterpriseKey = migrateCfg.EnterpriseKey
 	cfg.edition = migrateCfg.Edition
@@ -905,6 +907,7 @@ func runTransferMigrate(ctx context.Context, cfg transferConfig) (string, error)
 	// "mapping defined, default ignored" WARN in applyOrgMapping.
 	runID, err := migrate.RunMigrate(ctx, migrate.MigrateConfig{
 		URL:              cfg.targetURL,
+		APIURL:           cfg.targetAPIURL,
 		Token:            cfg.targetToken,
 		EnterpriseKey:    cfg.enterpriseKey,
 		Edition:          cfg.edition,

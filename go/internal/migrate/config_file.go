@@ -169,6 +169,11 @@ type unifiedTargetBlock struct {
 	OrganizationKey     string `json:"organization_key"`     // provisional, ignored
 	DefaultOrganization string `json:"default_organization"` // #281
 	ProjectKeyPattern   string `json:"project_key_pattern"`  // #138
+	// APIURL overrides the SonarQube Cloud API host derived from URL,
+	// for instances whose API is not at api.<URL host> (e.g. a dev
+	// environment served at dev20.sc-dev20.io with its API at
+	// api.sc-dev20.io). See MigrateConfig.APIURL.
+	APIURL string `json:"api_url"`
 	// ProjectKeyRegexp, when set, overrides the top-level
 	// "project_key_regexp" for this target. #592. Not to be confused
 	// with ProjectKeyPattern above, the target-key rendering template.
@@ -276,6 +281,7 @@ func applyTargetBaseFields(cfg *MigrateConfig, target *unifiedTargetBlock) {
 		return
 	}
 	cfg.URL = target.URL
+	cfg.APIURL = target.APIURL
 	cfg.Token = target.Token
 	cfg.EnterpriseKey = target.EnterpriseKey
 	cfg.Edition = target.Edition
@@ -556,6 +562,7 @@ func (s configFileShape) toResetConfig() ResetConfig {
 		EnterpriseKey:   m.EnterpriseKey,
 		Edition:         m.Edition,
 		URL:             m.URL,
+		APIURL:          m.APIURL,
 		Concurrency:     m.Concurrency,
 		ExportDirectory: m.ExportDirectory,
 		Debug:           m.Debug,

@@ -258,6 +258,11 @@
           "format": "uri",
           "description": "SonarQube Cloud base URL (e.g. https://sonarcloud.io/). Mandatory."
         },
+        "api_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "SonarQube Cloud API base URL. Defaults to the url with \"api.\" prefixed to its host (https://api.sonarcloud.io/ for https://sonarcloud.io/). Set it for an instance whose API is elsewhere, e.g. https://api.sc-dev20.io/ for https://dev20.sc-dev20.io."
+        },
         "token": {
           "type": "string",
           "minLength": 1,
