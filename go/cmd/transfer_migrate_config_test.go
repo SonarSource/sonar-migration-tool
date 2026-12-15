@@ -44,6 +44,26 @@ func TestTransferMigrateConfig_FilterIsExactlyTheMatchedKeys(t *testing.T) {
 	}
 }
 
+// An empty matched-key list must not turn into an empty ProjectKeyFilter,
+// which migrate reads as "no filter" and would migrate every project.
+func TestTransferMigrateConfig_EmptyKeysFailClosed(t *testing.T) {
+	for _, keys := range [][]string{nil, {}} {
+		cfg := transferMigrateConfig(transferConfig{projectKey: ".*"}, keys)
+		if cfg.ProjectKeyFilter == "" {
+			t.Fatal("ProjectKeyFilter is empty for an empty key list — migrate would migrate every project")
+		}
+		re, err := extract.CompileProjectKeyPattern(cfg.ProjectKeyFilter)
+		if err != nil {
+			t.Fatalf("ProjectKeyFilter %q does not compile: %v", cfg.ProjectKeyFilter, err)
+		}
+		for _, k := range []string{"", "a", "my-project", "BANKING_core"} {
+			if re.MatchString(k) {
+				t.Errorf("empty key list: ProjectKeyFilter %q matches %q", cfg.ProjectKeyFilter, k)
+			}
+		}
+	}
+}
+
 // The rest of the transfer settings still reach migrate.
 func TestTransferMigrateConfig_PassesTargetSettings(t *testing.T) {
 	cfg := transferConfig{

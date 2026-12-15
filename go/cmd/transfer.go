@@ -905,9 +905,20 @@ func transferProjectFilter(cfg transferConfig, projectKeys []string) structure.P
 	}
 }
 
+// matchNoProjectKey never matches, anchored or not: no position is both a
+// word boundary (\b) and not one (\B).
+const matchNoProjectKey = `\b\B`
+
 // exactProjectKeysPattern returns a pattern that, once migrate anchors it
-// as ^(?:...)$, matches exactly the given keys and nothing else.
+// as ^(?:...)$, matches exactly the given keys and nothing else. It fails
+// closed: an empty list yields a pattern that matches nothing, because an
+// empty ProjectKeyFilter means "no filter" and would migrate every project
+// in projects.csv. (resolveTransferProjectKeys already errors when nothing
+// matches, so this is a guard, not a reachable path today.)
 func exactProjectKeysPattern(projectKeys []string) string {
+	if len(projectKeys) == 0 {
+		return matchNoProjectKey
+	}
 	quoted := make([]string, len(projectKeys))
 	for i, k := range projectKeys {
 		quoted[i] = regexp.QuoteMeta(k)

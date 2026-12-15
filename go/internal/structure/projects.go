@@ -221,13 +221,11 @@ func MapProjectStructureFiltered(directory string, mapping ExtractMapping, keep 
 
 	detailItems, _ := ReadExtractData(directory, mapping, "getProjectDetails")
 	detailItems = withoutFailedProjects(detailItems, failedProjectKeys(directory, mapping))
+	detailItems = keptProjects(detailItems, keep)
 	for _, item := range detailItems {
 		var detail map[string]any
 		json.Unmarshal(item.Data, &detail)
 		projectKey := getString(detail, "key")
-		if keep != nil && !keep(item.ServerURL, projectKey) {
-			continue
-		}
 
 		pb := projectBindings[item.ServerURL+projectKey]
 		if pb.Binding == nil {
@@ -400,6 +398,20 @@ func withoutFailedProjects(items []ExtractItem, failed map[string]bool) []Extrac
 	kept := items[:0:0]
 	for _, item := range items {
 		if !failed[item.ServerURL+common.ExtractField(item.Data, "key")] {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+// keptProjects returns the project items keep accepts; a nil keep keeps all.
+func keptProjects(items []ExtractItem, keep ProjectFilter) []ExtractItem {
+	if keep == nil {
+		return items
+	}
+	kept := items[:0:0]
+	for _, item := range items {
+		if keep(item.ServerURL, common.ExtractField(item.Data, "key")) {
 			kept = append(kept, item)
 		}
 	}
