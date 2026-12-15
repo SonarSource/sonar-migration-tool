@@ -112,3 +112,50 @@ func TestCountAnalysisPushed(t *testing.T) {
 		t.Errorf("counts = %d/%d, want 2/5", done, total)
 	}
 }
+
+// TestRegisterAnalysisProgress: the count registers a counter hosted by
+// importProjectData, nothing registers when there is nothing to push, and the
+// concurrency follows the gate limiter.
+func TestRegisterAnalysisProgress(t *testing.T) {
+	dir := t.TempDir()
+	writeExtractMetaJSON(t, dir, extractRun, testServerURL)
+	writeJSONL(filepath.Join(dir, extractRun, "getProjects"), []map[string]any{{"key": projMain}})
+	writeJSONL(filepath.Join(dir, extractRun, "getBranches"), []map[string]any{
+		{"projectKey": projMain, "name": "main", "isMain": true, "type": "BRANCH"},
+	})
+	writeJSONL(filepath.Join(dir, extractRun, "getProjectAnalysisHistory"), []map[string]any{
+		histRecord(projMain, "main", "2025-01-01T00:00:00+0000", "1.0", "100"),
+	})
+	cloudSrv := newMockCloudServer()
+	t.Cleanup(cloudSrv.Close)
+	apiSrv := newMockAPIServer()
+	t.Cleanup(apiSrv.Close)
+	e := newTestExecutor(cloudSrv, apiSrv, dir)
+	e.MigrateHistory = true
+	e.Progress = common.NewTracker(e.Logger, [][]string{{"importProjectData"}}, common.ExpectedTaskDuration)
+
+	registerAnalysisProgress(e)
+	if e.AnalysisProgress == nil {
+		t.Fatal("analyses to push: the counter must register")
+	}
+	if d, n := e.AnalysisProgress.Counts(); d != 0 || n != 2 {
+		t.Errorf("counts = %d/%d, want 0/2 (branch + 1 history point)", d, n)
+	}
+	if e.HistoryProgress == nil {
+		t.Error("history points to replay: HistoryProgress must keep its own log lines")
+	}
+	if got, want := analysisPushConcurrency(e)(), e.ConcurrencyLimiter.Current(); got != want {
+		t.Errorf("concurrency = %d, want %d", got, want)
+	}
+	e.ConcurrencyLimiter = nil
+	if got := analysisPushConcurrency(e)(); got != 1 {
+		t.Errorf("no limiter: concurrency = %d, want 1", got)
+	}
+
+	empty := newTestExecutor(cloudSrv, apiSrv, t.TempDir())
+	empty.Progress = common.NewTracker(empty.Logger, [][]string{{"importProjectData"}}, common.ExpectedTaskDuration)
+	registerAnalysisProgress(empty)
+	if empty.AnalysisProgress != nil {
+		t.Error("nothing to push: no counter may register")
+	}
+}
