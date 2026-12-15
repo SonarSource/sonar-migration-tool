@@ -18,9 +18,10 @@ import (
 // syncHotspotMetadata JSONL record per project so the predictive
 // report can surface the same sync stats / NearPerfect routing as the
 // real migrate (#323). It applies the same sync-eligibility rule real
-// migrate uses (migrate.HotspotSyncEligibility, #527): a hotspot counts
-// toward "actionable" only if it is not TO_REVIEW, has a user comment,
-// or is ACKNOWLEDGED (inventoried but never state-synced). The predict
+// migrate uses (migrate.HotspotSyncEligibility, #527, #699): a hotspot counts
+// toward "actionable" only if it is not TO_REVIEW, has a user comment and
+// fast_sync is off, or is ACKNOWLEDGED (inventoried but never state-synced).
+// fastSync is the fast_sync setting of the migration being predicted. The predict
 // pipeline can compute this exactly (it depends only on source-side
 // status/resolution/comments); it cannot predict line_mismatch /
 // not_found and assumes a 1:1 match for eligible, non-ACKNOWLEDGED
@@ -29,7 +30,7 @@ import (
 // Schema matches what runSyncHotspotMetadata writes in real migrate
 // so the existing collectSyncStats / collectSyncOutcome paths render
 // the predictive section unchanged.
-func synthesizeSyncHotspotMetadata(exportDir, runDir string, extractMapping structure.ExtractMapping) error {
+func synthesizeSyncHotspotMetadata(exportDir, runDir string, extractMapping structure.ExtractMapping, fastSync bool) error {
 	hotspotItems, err := structure.ReadExtractData(exportDir, extractMapping, "getProjectHotspotsFull")
 	if err != nil {
 		return fmt.Errorf("reading getProjectHotspotsFull extract: %w", err)
@@ -50,7 +51,7 @@ func synthesizeSyncHotspotMetadata(exportDir, runDir string, extractMapping stru
 	// eligible/ack mirror the real-migrate hotspotSyncCategory split
 	// (#527): eligible hotspots would get a full state/comment sync,
 	// ACKNOWLEDGED ones are inventoried but never state-transitioned.
-	// Excluded hotspots (TO_REVIEW, no user comment) are not counted.
+	// Excluded hotspots (TO_REVIEW without a selecting user comment) are not counted.
 	type counts struct {
 		eligible int
 		ack      int
@@ -69,7 +70,7 @@ func synthesizeSyncHotspotMetadata(exportDir, runDir string, extractMapping stru
 		status := jsonStringField(item.Data, "status")
 		resolution := jsonStringField(item.Data, "resolution")
 		hasUserComment := jsonHasUserComment(item.Data)
-		eligible, acknowledged := migrate.HotspotSyncEligibility(status, resolution, hasUserComment)
+		eligible, acknowledged := migrate.HotspotSyncEligibility(status, resolution, hasUserComment, fastSync)
 		if !eligible && !acknowledged {
 			continue
 		}

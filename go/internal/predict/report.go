@@ -44,17 +44,27 @@ func GeneratePredictiveReport(exportDir string, defaultOrg ...string) (string, e
 	if len(defaultOrg) > 0 {
 		org = defaultOrg[0]
 	}
-	return GeneratePredictiveReportWithOptions(exportDir, org, false)
+	return GeneratePredictiveReportWithOptions(exportDir, org, Options{})
+}
+
+// Options are the migrate settings a predictive report must assume, because
+// they change what the migration would do and so what the report predicts.
+type Options struct {
+	// UseSLB is use_slb_for_reference_branch_new_code (#655).
+	UseSLB bool
+	// FastSync is fast_sync (#527, #699): with it on, a TO_REVIEW hotspot is
+	// never synced, even with a user comment.
+	FastSync bool
 }
 
 // GeneratePredictiveReportWithOptions is GeneratePredictiveReport for a
-// migration run with use_slb_for_reference_branch_new_code set to useSLB (#655).
-func GeneratePredictiveReportWithOptions(exportDir, org string, useSLB bool) (string, error) {
+// migration run with the given migrate settings.
+func GeneratePredictiveReportWithOptions(exportDir, org string, opts Options) (string, error) {
 	if err := applyDefaultOrg(exportDir, org, slog.Default()); err != nil {
 		return "", err
 	}
 
-	runDir, err := BuildPredictiveRunWithOptions(exportDir, useSLB)
+	runDir, err := BuildPredictiveRunWithOptions(exportDir, opts)
 	if err != nil {
 		return "", fmt.Errorf("building predictive run: %w", err)
 	}

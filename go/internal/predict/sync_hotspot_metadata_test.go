@@ -12,11 +12,11 @@ import (
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
 )
 
-// #527: the predictive pipeline must apply the same sync-eligibility
-// rule as real migrate (migrate.HotspotSyncEligibility) — a hotspot is
-// actionable only if it is not TO_REVIEW, carries a user (non-technical)
-// comment, or is ACKNOWLEDGED (inventoried but never state-synced).
-func TestSynthesizeSyncHotspotMetadataEligibility(t *testing.T) {
+// hotspotSyncPrediction builds a predictive run over six hotspots covering every
+// eligibility case and returns the single syncHotspotMetadata record it
+// synthesizes, for a migration run with the given settings.
+func hotspotSyncPrediction(t *testing.T, opts Options) (synced, actionable, acknowledged int) {
+	t.Helper()
 	exportDir := t.TempDir()
 
 	writeFile(t, exportDir, "organizations.csv",
@@ -52,9 +52,9 @@ func TestSynthesizeSyncHotspotMetadataEligibility(t *testing.T) {
 				"comment": []map[string]any{{"login": "bob", "markdown": "seen, accepted"}}},
 		})
 
-	runDir, err := BuildPredictiveRun(exportDir)
+	runDir, err := BuildPredictiveRunWithOptions(exportDir, opts)
 	if err != nil {
-		t.Fatalf("BuildPredictiveRun: %v", err)
+		t.Fatalf("BuildPredictiveRunWithOptions: %v", err)
 	}
 
 	rows, err := common.NewDataStore(runDir).ReadAll("syncHotspotMetadata")
@@ -74,15 +74,40 @@ func TestSynthesizeSyncHotspotMetadataEligibility(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
+	return rec.Synced, rec.Actionable, rec.AcknowledgedDemoted
+}
+
+// #527: the predictive pipeline must apply the same sync-eligibility rule as
+// real migrate (migrate.HotspotSyncEligibility) — with fast sync off, a hotspot
+// is actionable if it is not TO_REVIEW, carries a user (non-technical) comment,
+// or is ACKNOWLEDGED (inventoried but never state-synced).
+func TestSynthesizeSyncHotspotMetadataEligibility(t *testing.T) {
+	synced, actionable, acknowledged := hotspotSyncPrediction(t, Options{})
 	// eligible = h3, h4 -> 2 ; acknowledged = h5, h6 -> 2.
-	if rec.Synced != 2 {
-		t.Errorf("synced = %d, want 2 (eligible, non-ACK hotspots)", rec.Synced)
+	if synced != 2 {
+		t.Errorf("synced = %d, want 2 (eligible, non-ACK hotspots)", synced)
 	}
-	if rec.AcknowledgedDemoted != 2 {
-		t.Errorf("acknowledged_demoted = %d, want 2", rec.AcknowledgedDemoted)
+	if acknowledged != 2 {
+		t.Errorf("acknowledged_demoted = %d, want 2", acknowledged)
 	}
-	if rec.Actionable != 4 {
-		t.Errorf("actionable = %d, want 4 (eligible + acknowledged); h1/h2 must be excluded", rec.Actionable)
+	if actionable != 4 {
+		t.Errorf("actionable = %d, want 4 (eligible + acknowledged); h1/h2 must be excluded", actionable)
+	}
+}
+
+// #699: with fast sync on, a TO_REVIEW hotspot is never synced, whatever its
+// comments, so h3 drops out and only h4 (REVIEWED+SAFE) and the two
+// acknowledged hotspots remain.
+func TestSynthesizeSyncHotspotMetadataEligibilityFastSync(t *testing.T) {
+	synced, actionable, acknowledged := hotspotSyncPrediction(t, Options{FastSync: true})
+	if synced != 1 {
+		t.Errorf("synced = %d, want 1 (h4 only)", synced)
+	}
+	if acknowledged != 2 {
+		t.Errorf("acknowledged_demoted = %d, want 2", acknowledged)
+	}
+	if actionable != 3 {
+		t.Errorf("actionable = %d, want 3; the commented TO_REVIEW hotspot h3 must be excluded with fast sync on", actionable)
 	}
 }
 

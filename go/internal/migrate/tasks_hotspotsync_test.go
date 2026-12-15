@@ -189,65 +189,97 @@ func TestHotspotHasUserComment(t *testing.T) {
 	}
 }
 
-// #527: eligibility rule — not TO_REVIEW, or a user comment, makes a
-// hotspot eligible for full sync; REVIEWED+ACKNOWLEDGED is always
-// flagged as acknowledged regardless of the eligible verdict.
+// #527, #699: the eligibility rule. A hotspot that is not TO_REVIEW is always
+// eligible; a TO_REVIEW one only with a user comment and fast sync off; and
+// REVIEWED+ACKNOWLEDGED is always flagged as acknowledged regardless of the
+// eligible verdict.
 func TestHotspotSyncEligibility(t *testing.T) {
 	tests := []struct {
 		name           string
 		status         string
 		resolution     string
 		hasUserComment bool
+		fastSync       bool
 		wantEligible   bool
 		wantAck        bool
 	}{
-		{"TO_REVIEW, no comment — excluded", "TO_REVIEW", "", false, false, false},
-		{"TO_REVIEW, user comment — eligible", "TO_REVIEW", "", true, true, false},
-		{"REVIEWED+SAFE — eligible", "REVIEWED", "SAFE", false, true, false},
-		{"REVIEWED+FIXED — eligible", "REVIEWED", "FIXED", false, true, false},
-		{"REVIEWED+ACKNOWLEDGED, no comment — eligible+ack", "REVIEWED", "ACKNOWLEDGED", false, true, true},
-		{"REVIEWED+ACKNOWLEDGED, user comment — eligible+ack", "REVIEWED", "ACKNOWLEDGED", true, true, true},
-		{"case-insensitive / whitespace", "  reviewed  ", " acknowledged ", false, true, true},
+		{"TO_REVIEW, no comment — excluded", "TO_REVIEW", "", false, false, false, false},
+		{"TO_REVIEW, no comment, fast sync — excluded", "TO_REVIEW", "", false, true, false, false},
+		{"TO_REVIEW, user comment — eligible", "TO_REVIEW", "", true, false, true, false},
+		{"TO_REVIEW, user comment, fast sync — excluded", "TO_REVIEW", "", true, true, false, false},
+		{"REVIEWED+SAFE — eligible", "REVIEWED", "SAFE", false, false, true, false},
+		{"REVIEWED+SAFE, fast sync — eligible", "REVIEWED", "SAFE", false, true, true, false},
+		{"REVIEWED+FIXED — eligible", "REVIEWED", "FIXED", false, false, true, false},
+		{"REVIEWED+ACKNOWLEDGED, no comment — eligible+ack", "REVIEWED", "ACKNOWLEDGED", false, false, true, true},
+		{"REVIEWED+ACKNOWLEDGED, fast sync — eligible+ack", "REVIEWED", "ACKNOWLEDGED", false, true, true, true},
+		{"case-insensitive / whitespace", "  reviewed  ", " acknowledged ", false, false, true, true},
+		{"TO_REVIEW is case-insensitive too", " to_review ", "", true, true, false, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			gotEligible, gotAck := HotspotSyncEligibility(tc.status, tc.resolution, tc.hasUserComment)
+			gotEligible, gotAck := HotspotSyncEligibility(tc.status, tc.resolution, tc.hasUserComment, tc.fastSync)
 			if gotEligible != tc.wantEligible || gotAck != tc.wantAck {
-				t.Errorf("HotspotSyncEligibility(%q, %q, %v) = (%v, %v), want (%v, %v)",
-					tc.status, tc.resolution, tc.hasUserComment, gotEligible, gotAck, tc.wantEligible, tc.wantAck)
+				t.Errorf("HotspotSyncEligibility(%q, %q, comment=%v, fastSync=%v) = (%v, %v), want (%v, %v)",
+					tc.status, tc.resolution, tc.hasUserComment, tc.fastSync, gotEligible, gotAck, tc.wantEligible, tc.wantAck)
 			}
 		})
 	}
 }
 
-// #527: classifyHotspotForSync wraps HotspotSyncEligibility into the
+// #527, #699: classifyHotspotForSync wraps HotspotSyncEligibility into the
 // three dispatch buckets, deriving hasUserComment from Comments.
 func TestClassifyHotspotForSync(t *testing.T) {
 	tests := []struct {
-		name string
-		h    matchableHotspot
-		want hotspotSyncCategory
+		name     string
+		h        matchableHotspot
+		fastSync bool
+		want     hotspotSyncCategory
 	}{
-		{"TO_REVIEW, no comment — excluded", matchableHotspot{Status: "TO_REVIEW"}, hotspotCategoryExcluded},
+		{"TO_REVIEW, no comment — excluded", matchableHotspot{Status: "TO_REVIEW"}, false, hotspotCategoryExcluded},
 		{
 			"TO_REVIEW, technical comment only — excluded",
 			matchableHotspot{Status: "TO_REVIEW", Comments: []hotspotComment{{Login: ""}}},
-			hotspotCategoryExcluded,
+			false, hotspotCategoryExcluded,
 		},
 		{
 			"TO_REVIEW, user comment — eligible",
 			matchableHotspot{Status: "TO_REVIEW", Comments: []hotspotComment{{Login: "alice"}}},
-			hotspotCategoryEligible,
+			false, hotspotCategoryEligible,
 		},
-		{"REVIEWED+SAFE — eligible", matchableHotspot{Status: "REVIEWED", Resolution: "SAFE"}, hotspotCategoryEligible},
-		{"REVIEWED+ACKNOWLEDGED — acknowledged", matchableHotspot{Status: "REVIEWED", Resolution: "ACKNOWLEDGED"}, hotspotCategoryAcknowledged},
+		{
+			"TO_REVIEW, user comment, fast sync — excluded",
+			matchableHotspot{Status: "TO_REVIEW", Comments: []hotspotComment{{Login: "alice"}}},
+			true, hotspotCategoryExcluded,
+		},
+		{"REVIEWED+SAFE — eligible", matchableHotspot{Status: "REVIEWED", Resolution: "SAFE"}, false, hotspotCategoryEligible},
+		{"REVIEWED+SAFE, fast sync — eligible", matchableHotspot{Status: "REVIEWED", Resolution: "SAFE"}, true, hotspotCategoryEligible},
+		{"REVIEWED+ACKNOWLEDGED — acknowledged", matchableHotspot{Status: "REVIEWED", Resolution: "ACKNOWLEDGED"}, false, hotspotCategoryAcknowledged},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyHotspotForSync(tc.h); got != tc.want {
-				t.Errorf("classifyHotspotForSync(%+v) = %v, want %v", tc.h, got, tc.want)
+			if got := classifyHotspotForSync(tc.h, tc.fastSync); got != tc.want {
+				t.Errorf("classifyHotspotForSync(%+v, fastSync=%v) = %v, want %v", tc.h, tc.fastSync, got, tc.want)
 			}
 		})
+	}
+}
+
+// #699: with fast sync on, the same hotspots split differently: a TO_REVIEW one
+// is excluded even when it carries a user comment.
+func TestClassifyAndCountHotspotsFastSync(t *testing.T) {
+	in := []matchableHotspot{
+		{Key: "untouched", Status: "TO_REVIEW"},
+		{Key: "commented", Status: "TO_REVIEW", Comments: []hotspotComment{{Login: "alice"}}},
+		{Key: "reviewed", Status: "REVIEWED", Resolution: "SAFE"},
+		{Key: "ack", Status: "REVIEWED", Resolution: "ACKNOWLEDGED"},
+	}
+	_, off := classifyAndCountHotspots(in, false)
+	_, on := classifyAndCountHotspots(in, true)
+	if off.eligible != 2 || off.ack != 1 || off.excluded != 1 {
+		t.Errorf("fast sync off: eligible=%d ack=%d excluded=%d, want 2, 1, 1", off.eligible, off.ack, off.excluded)
+	}
+	if on.eligible != 1 || on.ack != 1 || on.excluded != 2 {
+		t.Errorf("fast sync on: eligible=%d ack=%d excluded=%d, want 1, 1, 2", on.eligible, on.ack, on.excluded)
 	}
 }
 
@@ -411,7 +443,7 @@ func TestClassifyAndCountHotspots(t *testing.T) {
 		{Key: "ack-1", Status: "REVIEWED", Resolution: "ACKNOWLEDGED"},
 		{Key: "ack-2", Status: "REVIEWED", Resolution: "ACKNOWLEDGED", Comments: []hotspotComment{{Login: "bob"}}},
 	}
-	items, counts := classifyAndCountHotspots(in)
+	items, counts := classifyAndCountHotspots(in, false)
 
 	if len(items) != len(in) {
 		t.Fatalf("expected %d classified items, got %d", len(in), len(items))

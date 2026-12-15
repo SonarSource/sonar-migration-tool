@@ -125,28 +125,28 @@ func hotspotHasUserComment(comments []hotspotComment) bool {
 	return false
 }
 
-// HotspotSyncEligibility implements #527's sync-eligibility rule:
+// HotspotSyncEligibility is the rule that picks the hotspots the sync works on
+// (#527, narrowed by #699):
 //
-//   - eligible: the hotspot's status is not TO_REVIEW, OR it carries a
-//     user (non-technical) comment. Eligible hotspots get the full
-//     state-transition + comment sync.
+//   - eligible: the hotspot is not TO_REVIEW, or — only with fast sync off — it
+//     is TO_REVIEW but carries a user (non-technical) comment. Eligible
+//     hotspots get the full state-transition + comment sync. With fast sync on,
+//     a TO_REVIEW hotspot is never eligible, whatever its comments.
 //   - acknowledged: the hotspot is REVIEWED + ACKNOWLEDGED. This is
-//     orthogonal to eligible (an ACKNOWLEDGED hotspot is always
-//     "eligible" by the first clause, since its status is REVIEWED) but
-//     callers MUST treat it as an override: never apply the state
-//     transition, and only sync comments when hasUserComment is true.
-//     ACKNOWLEDGED hotspots are always inventoried in the reporting
-//     denominator, whether or not they carry a user comment.
+//     orthogonal to eligible (an ACKNOWLEDGED hotspot is always "eligible" by
+//     the first clause, since its status is REVIEWED) but callers MUST treat it
+//     as an override: never apply the state transition, and only sync comments
+//     when hasUserComment is true. ACKNOWLEDGED hotspots are always inventoried
+//     in the reporting denominator, whether or not they carry a user comment.
 //
-// A hotspot that is neither eligible nor acknowledged (TO_REVIEW, no
-// user comment) is excluded from sync entirely — it is still resolved
-// against the target and tagged (#423), but gets no state/comment sync
-// and is not counted in the %-synced denominator.
-func HotspotSyncEligibility(status, resolution string, hasUserComment bool) (eligible, acknowledged bool) {
+// A hotspot that is neither eligible nor acknowledged is excluded: it is not
+// visited at all — no lookup on the target, no state or comment sync, no tag,
+// no back-link — and it is not counted in the %-synced denominator.
+func HotspotSyncEligibility(status, resolution string, hasUserComment, fastSync bool) (eligible, acknowledged bool) {
 	s := strings.ToUpper(strings.TrimSpace(status))
 	r := strings.ToUpper(strings.TrimSpace(resolution))
 	acknowledged = s == "REVIEWED" && r == "ACKNOWLEDGED"
-	eligible = s != "TO_REVIEW" || hasUserComment
+	eligible = s != "TO_REVIEW" || (hasUserComment && !fastSync)
 	return eligible, acknowledged
 }
 
@@ -155,9 +155,9 @@ func HotspotSyncEligibility(status, resolution string, hasUserComment bool) (eli
 type hotspotSyncCategory int
 
 const (
-	// hotspotCategoryExcluded — TO_REVIEW with no user comment. Still
-	// resolved against Cloud and tagged (#423), but gets no
-	// transition/comment sync and is not counted in the %-synced
+	// hotspotCategoryExcluded — a TO_REVIEW hotspot the rule above does not
+	// select (no user comment, or fast sync on). Not visited at all (#699):
+	// not resolved against Cloud, not tagged, not counted in the %-synced
 	// denominator.
 	hotspotCategoryExcluded hotspotSyncCategory = iota
 	// hotspotCategoryAcknowledged — REVIEWED + ACKNOWLEDGED. Always
@@ -169,9 +169,10 @@ const (
 )
 
 // classifyHotspotForSync applies HotspotSyncEligibility to a
-// matchableHotspot, deriving hasUserComment from its parsed comments.
-func classifyHotspotForSync(h matchableHotspot) hotspotSyncCategory {
-	eligible, acknowledged := HotspotSyncEligibility(h.Status, h.Resolution, hotspotHasUserComment(h.Comments))
+// matchableHotspot, deriving hasUserComment from its parsed comments. fastSync
+// is the run's fast_sync setting.
+func classifyHotspotForSync(h matchableHotspot, fastSync bool) hotspotSyncCategory {
+	eligible, acknowledged := HotspotSyncEligibility(h.Status, h.Resolution, hotspotHasUserComment(h.Comments), fastSync)
 	switch {
 	case acknowledged:
 		return hotspotCategoryAcknowledged
@@ -487,14 +488,14 @@ func classifyHotspotTriageReasons(all []matchableHotspot) hotspotTriageReasons {
 // classifyAndCountHotspots classifies every hotspot for dispatch and
 // tallies the category counts, in one pass. Split out of
 // syncProjectHotspots to keep that function's cognitive complexity low.
-func classifyAndCountHotspots(all []matchableHotspot) ([]classifiedHotspot, hotspotCategoryCounts) {
+func classifyAndCountHotspots(all []matchableHotspot, fastSync bool) ([]classifiedHotspot, hotspotCategoryCounts) {
 	items := make([]classifiedHotspot, 0, len(all))
 	var counts hotspotCategoryCounts
 	for _, h := range all {
 		if hotspotHasManualChanges(h) {
 			counts.triaged++
 		}
-		cat := classifyHotspotForSync(h)
+		cat := classifyHotspotForSync(h, fastSync)
 		switch cat {
 		case hotspotCategoryEligible:
 			counts.eligible++
@@ -508,46 +509,30 @@ func classifyAndCountHotspots(all []matchableHotspot) ([]classifiedHotspot, hots
 	return items, counts
 }
 
-// hotspotsToVisit selects the hotspots the sync works on (#699). Normally every
-// hotspot is visited, because each one lands on SonarQube Cloud as an ordinary
-// issue that has to be tagged sqs-hotspot and back-linked (#423). With fast
-// sync that is traded away for the untriaged ones — TO_REVIEW and no user
-// comment, zero changes on the source — so they are dropped here, before
-// anything is done for them: they would otherwise still cost the indexing
-// wait, a bulk fetch of Cloud issues for their rules, and a pass of the
-// dispatch loop, only to be skipped at the very last step.
-func hotspotsToVisit(e *Executor, items []classifiedHotspot) []classifiedHotspot {
-	if !e.FastSync {
-		return items
-	}
+// hotspotsToVisit selects the hotspots the sync works on (#699): everything
+// but the excluded ones. Excluded hotspots (see HotspotSyncEligibility) are
+// dropped right after classification, before anything is done for them. They
+// would otherwise cost the indexing wait, a bulk fetch of Cloud issues for
+// their rules and a pass of the dispatch loop, only to gain nothing.
+func hotspotsToVisit(items []classifiedHotspot) []classifiedHotspot {
 	kept := make([]classifiedHotspot, 0, len(items))
 	for _, it := range items {
-		if hotspotCountsAsWork(e, it.cat) {
+		if hotspotCountsAsWork(it.cat) {
 			kept = append(kept, it)
 		}
 	}
 	return kept
 }
 
-// logNothingToSync explains why a project's hotspot sync ended at once: it
-// has no hotspots at all, or, with fast sync, only untriaged ones (#699).
-func logNothingToSync(e *Executor, cloudKey string, sourceTotal, untriaged int) {
-	if untriaged > 0 {
-		e.Logger.Info("syncHotspotMetadata: fast sync leaves nothing to sync for this project, skipping the indexing wait and the Cloud lookups",
-			"project", cloudKey, "source_total", sourceTotal, "untriaged_skipped", untriaged)
+// logNothingToSync explains why a project's hotspot sync ended at once: it has
+// no hotspots at all, or none the sync selects (#699).
+func logNothingToSync(e *Executor, cloudKey string, sourceTotal, excluded int) {
+	if excluded > 0 {
+		e.Logger.Info("syncHotspotMetadata: no hotspot is selected for sync in this project, skipping the indexing wait and the Cloud lookups",
+			"project", cloudKey, "source_total", sourceTotal, "skipped", excluded, "fast_sync", e.FastSync)
 		return
 	}
 	e.Logger.Info("syncHotspotMetadata: no source hotspots to sync", "project", cloudKey, "source_total", sourceTotal)
-}
-
-// untriagedNote says what happens to the n untriaged hotspots of a project:
-// with fast sync they are skipped outright (#699), otherwise they are still
-// resolved on Cloud and tagged sqs-hotspot (#423).
-func untriagedNote(e *Executor, n int) string {
-	if e.FastSync {
-		return fmt.Sprintf("%d more are untriaged and skipped (fast sync)", n)
-	}
-	return fmt.Sprintf("%d more are only tagged sqs-hotspot", n)
 }
 
 // hotspotsOf returns the hotspots of items, in order.
@@ -620,28 +605,27 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 			"project", input.CloudKey, "before", preDedupCount, "after", len(all), "dropped", dropped)
 	}
 
-	// Every source hotspot still needs a target visit: SonarQube Cloud
-	// dropped hotspots on 2026-07-01, so each one lands as an ordinary
-	// issue and has to be tagged `sqs-hotspot` to stay identifiable as a
-	// former hotspot (#423), regardless of whether it needs a state/
-	// comment sync. What #527 changes is which hotspots get that
-	// state/comment sync applied, and what counts toward the %-synced
-	// denominator:
+	// A hotspot the sync selects (see HotspotSyncEligibility) is visited:
+	// SonarQube Cloud dropped hotspots on 2026-07-01, so each one lands as an
+	// ordinary issue and gets tagged `sqs-hotspot` to stay identifiable as a
+	// former hotspot (#423), on top of any state/comment sync. Which hotspots
+	// are selected, and what counts toward the %-synced denominator (#527,
+	// narrowed by #699):
 	//
-	//   - hotspotCategoryExcluded    (TO_REVIEW, no user comment): tagged
-	//     only, not counted in the denominator.
-	//   - hotspotCategoryAcknowledged (REVIEWED+ACKNOWLEDGED): tagged
-	//     always, comment-synced only with a user comment, never
-	//     state-transitioned, always counted in the denominator.
+	//   - hotspotCategoryExcluded    (TO_REVIEW with no user comment, or with
+	//     fast sync any TO_REVIEW): not visited, not tagged, not counted.
+	//   - hotspotCategoryAcknowledged (REVIEWED+ACKNOWLEDGED): tagged,
+	//     comment-synced only with a user comment, never state-transitioned,
+	//     always counted in the denominator.
 	//   - hotspotCategoryEligible: tagged + fully state/comment synced,
 	//     counted in the denominator.
-	items, counts := classifyAndCountHotspots(all)
+	items, counts := classifyAndCountHotspots(all, e.FastSync)
 	result.Stats.Actionable = int64(counts.eligible + counts.ack)
 	result.Stats.AckDemoted = int64(counts.ack)
-	// #699: with fast sync, drop the untriaged hotspots now. A project whose
-	// hotspots are all untriaged is then finished without waiting for Cloud
-	// indexing or fetching a single Cloud issue.
-	items = hotspotsToVisit(e, items)
+	// #699: drop the excluded hotspots now. A project with none left is
+	// finished without waiting for Cloud indexing or fetching a single Cloud
+	// issue.
+	items = hotspotsToVisit(items)
 	if len(items) == 0 {
 		logNothingToSync(e, input.CloudKey, len(sourceHotspots), counts.excluded)
 		return result
@@ -653,9 +637,9 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 	e.Logger.Info(fmt.Sprintf("syncHotspotMetadata: %d of %d source hotspots eligible for sync "+
 		"(status: %d reviewed [safe %d, acknowledged %d, fixed %d], comments: %d; "+
 		"a hotspot is counted under every reason it matches); "+
-		"%s",
+		"%d more are TO_REVIEW and are skipped",
 		counts.eligible+counts.ack, len(sourceHotspots), reasons.reviewed, reasons.safe, reasons.acknowledged,
-		reasons.fixed, reasons.comments, untriagedNote(e, counts.excluded)),
+		reasons.fixed, reasons.comments, counts.excluded),
 		"project", input.CloudKey,
 		"source_total", len(sourceHotspots),
 		"after_dedup", len(all),
@@ -710,14 +694,11 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 	// per-project fan-out — see nestedSyncLoopConcurrency.
 	runProjectSyncLoopBounded(ctx, e, items, label, 10, nestedSyncLoopConcurrency,
 		func(gctx context.Context, it classifiedHotspot) {
-			defer e.countHotspotSynced(it.cat)
+			defer e.countHotspotSynced()
 			if failedBranches[it.h.Branch] {
 				return
 			}
 			outcome := resolveAndSyncHotspot(gctx, e, resolveParams, it.h, it.cat, indexes[it.h.Branch], counter)
-			if it.cat == hotspotCategoryExcluded {
-				return // tagged only; not in the denominator, so not counted as b/c
-			}
 			switch outcome {
 			case syncOutcomeSynced:
 				if it.cat == hotspotCategoryEligible {
@@ -799,29 +780,19 @@ func resolveAndSyncHotspot(ctx context.Context, e *Executor, p hotspotResolvePar
 // sqs-hotspot tag applied last so its presence signals that everything before
 // it completed.
 //
-// This runs for EVERY hotspot, including a TO_REVIEW one with no triage and
-// no comments, because the back-link and tag are normally always applied:
-// with no hotspot concept left on the target, the tag is the only thing that
-// keeps a former hotspot identifiable (#423). Which of the transition/
-// comment steps actually run depends on cat, per #527's eligibility rules:
+// It runs for the hotspots the sync selects (see HotspotSyncEligibility), and
+// every one of them is back-linked and tagged: with no hotspot concept left on
+// the target, the tag is what keeps a former hotspot identifiable (#423). A
+// TO_REVIEW hotspot that is not selected never gets here (#699). Which of the
+// transition/comment steps run depends on cat, per #527's eligibility rules:
 //
 //   - hotspotCategoryEligible: transition + comments, as before.
 //   - hotspotCategoryAcknowledged: never transitioned (the state is not
 //     synced by policy, not because Cloud can't represent it); comments
 //     synced only if the hotspot carries a user comment.
 //   - hotspotCategoryExcluded: neither transition nor comments.
-//
-// e.FastSync (#527 follow-up) additionally skips the back-link and tag
-// steps for hotspotCategoryExcluded hotspots — TO_REVIEW with no user
-// comment is "zero user changes" on the source, and back-linking to a
-// hotspot nobody will ever review has no audience. It's opt-in (default
-// false) because it trades away #423's identifiability guarantee for
-// exactly this subset. ACKNOWLEDGED is deliberately excluded from this
-// skip: reaching that state is itself a user action, so it's never
-// "zero changes" even without a comment.
 func syncOneHotspotAsIssue(ctx context.Context, e *Executor, src matchableHotspot, target matchableIssue, baseURL, projectKey string, cat hotspotSyncCategory) error {
 	var firstErr error
-	skipTagAndLink := e.FastSync && cat == hotspotCategoryExcluded
 
 	// 1. Review state. The hotspot's status/resolution maps onto the unified
 	// issue-status enum, and the existing issue machinery turns that into a
@@ -847,10 +818,6 @@ func syncOneHotspotAsIssue(ctx context.Context, e *Executor, src matchableHotspo
 		if syncIssueComments(ctx, e, target.Key, hotspotCommentsAsIssueComments(src.Comments), target.Comments, e.MaxIssueComments) && firstErr == nil {
 			firstErr = fmt.Errorf("one or more comments failed")
 		}
-	}
-
-	if skipTagAndLink {
-		return firstErr
 	}
 
 	// 3. Back-link to the origin (#321). It still points at the source

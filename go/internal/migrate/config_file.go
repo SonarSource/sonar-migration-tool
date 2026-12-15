@@ -50,10 +50,10 @@ type configFileShape struct {
 	// language with no target quality profile are handled (#474):
 	// "exclude" (default), "skip", or "warn".
 	UnsupportedLanguages string `json:"unsupported_languages"`
-	// FastSync skips tagging and back-linking hotspots (and issues) that
-	// have zero user changes on the source — original state, no comments,
-	// no custom tags (#527). Defaults to false (every hotspot is tagged
-	// and back-linked, current behavior). Same FlexibleBool semantics as
+	// FastSync narrows the hotspot sync to the hotspots that are not
+	// TO_REVIEW (#527, #699). Off (the default), the sync also takes the
+	// TO_REVIEW hotspots that carry a user comment; a TO_REVIEW hotspot that
+	// is not selected is not visited at all. Same FlexibleBool semantics as
 	// skip_issue_sync.
 	FastSync *FlexibleBool `json:"fast_sync"`
 	// MigrateHistory opts into the project-history migration PoC (#554).
