@@ -711,3 +711,14 @@ func TestTrackerWorkPlanFinishedAndUnplanned(t *testing.T) {
 	var nilTracker *Tracker
 	nilTracker.SetWorkPlan("import", 10, nil) // must not panic
 }
+
+// TestTrackerWorkPlanOvershoot: a counter past its total (a unit retired that
+// was never counted) is clamped, so it reads the same as exactly finished.
+func TestTrackerWorkPlanOvershoot(t *testing.T) {
+	tr, _ := virtualTracker([][]string{{"import"}}, fixedDuration(42*time.Second))
+	registerPartial(tr, "import", 12, 10)
+	tr.SetWorkPlan("import", 10, nil)
+	if _, eta, _ := tr.snapshot(); eta != 0 {
+		t.Errorf("overshoot: eta = %v, want 0", eta)
+	}
+}

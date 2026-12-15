@@ -18,8 +18,9 @@ const pushAnalysesTask = "pushAnalyses"
 // real import attempts.
 //
 // A previous-version or specific-analysis new code period needs a second,
-// baseline analysis (#696); that push is counted where it is made, so this
-// total gains it once that change lands.
+// baseline analysis (#696). It is pushed whether or not --migrate_history is
+// on, and retired by countAnalysisPushed like any other snapshot, so it is
+// counted here too (see branchHasBaseline).
 func projectAnalysisTotal(e *Executor) int {
 	projects, err := readExtractItems(e, "getProjects")
 	if err != nil || len(projects) == 0 {
@@ -37,10 +38,25 @@ func projectAnalysisTotal(e *Executor) int {
 		}
 		for _, b := range historyEligibleBranches(e, p.ServerURL, serverKey) {
 			total++
+			if branchHasBaseline(e, p.ServerURL, serverKey, b) {
+				total++
+			}
 			total += history[extractScope{ServerURL: p.ServerURL, ProjectKey: serverKey, Branch: b.Name}]
 		}
 	}
 	return total
+}
+
+// branchHasBaseline reports whether migrateBranchHistory will replay a #696
+// new-code baseline for the branch. It mirrors loadReplayableBaseline, which
+// needs a branchImportContext this upfront count does not have. A short-lived
+// branch never replays history (#655), so it has no baseline either.
+func branchHasBaseline(e *Executor, serverURL, serverKey string, b branchInfo) bool {
+	if b.ShortLived {
+		return false
+	}
+	base, ok := loadNewCodeBaseline(e, serverURL, serverKey, b.Name)
+	return ok && baselineMatchesProjectNCD(e, serverURL, serverKey, sourceMainBranch(e, serverURL, serverKey), base)
 }
 
 // countAnalysisPushed records that one analysis was pushed, failed, or was

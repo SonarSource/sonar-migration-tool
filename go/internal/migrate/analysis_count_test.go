@@ -49,6 +49,42 @@ func TestProjectAnalysisTotal(t *testing.T) {
 	}
 }
 
+// TestProjectAnalysisTotalCountsBaselines: a #696 new-code baseline is one more
+// analysis on its branch, pushed with --migrate_history on or off, so the total
+// must include it or the counter overshoots and the ETA reads zero too early.
+// A baseline whose definition differs from the project-wide one is not replayed.
+func TestProjectAnalysisTotalCountsBaselines(t *testing.T) {
+	dir := t.TempDir()
+	writeExtractMetaJSON(t, dir, extractRun, testServerURL)
+	writeJSONL(filepath.Join(dir, extractRun, "getProjects"), []map[string]any{{"key": projMain}})
+	writeJSONL(filepath.Join(dir, extractRun, "getBranches"), []map[string]any{
+		{"projectKey": projMain, "name": "main", "isMain": true, "type": "BRANCH"},
+		{"projectKey": projMain, "name": "feature", "isMain": false, "type": "BRANCH"},
+	})
+	writeJSONL(filepath.Join(dir, extractRun, "getNewCodePeriods"), []map[string]any{
+		{"projectKey": projMain, "type": "PREVIOUS_VERSION"},
+	})
+	base := func(branch, ncdType string) map[string]any {
+		rec := histRecord(projMain, branch, "2022-01-15T00:00:00+0000", "1.0", "500")
+		rec["ncdType"] = ncdType
+		return rec
+	}
+	writeJSONL(filepath.Join(dir, extractRun, baselineExtractTask), []map[string]any{
+		base("main", "PREVIOUS_VERSION"),
+		base("feature", "NUMBER_OF_DAYS"), // differs from the project-wide definition
+	})
+
+	cloudSrv := newMockCloudServer()
+	t.Cleanup(cloudSrv.Close)
+	apiSrv := newMockAPIServer()
+	t.Cleanup(apiSrv.Close)
+	e := newTestExecutor(cloudSrv, apiSrv, dir)
+
+	if got := projectAnalysisTotal(e); got != 3 {
+		t.Errorf("total = %d, want 3 (2 branches + the main branch's baseline)", got)
+	}
+}
+
 // TestProjectAnalysisTotalNothingExtracted: no projects, no analyses.
 func TestProjectAnalysisTotalNothingExtracted(t *testing.T) {
 	dir := t.TempDir()

@@ -481,10 +481,10 @@ func (t *Tracker) taskRemaining(name string, s trackerState, speed float64) floa
 	return clockRemaining(e, x)
 }
 
-// workPlanPriorWeight is how many units' worth of evidence the prior is
-// worth against the rate measured so far (#718): with this many units done
-// the two count equally. It is a share of the run too, so a big plan trusts
-// the prior a little longer than a small one.
+// The prior's weight against the rate measured so far (#718) is
+// max(workPlanMinPriorUnits, workPlanPriorShare x total) units' worth of
+// evidence: with that many units done the two count equally. It is a share of
+// the run too, so a big plan trusts the prior a little longer than a small one.
 const (
 	workPlanMinPriorUnits = 3.0
 	workPlanPriorShare    = 0.2
@@ -514,6 +514,9 @@ func (t *Tracker) plannedRemaining(name string, s trackerState) (remaining float
 	if total <= 0 {
 		return 0, false
 	}
+	// A counter that overshoots its total (a unit retired that was never
+	// counted) must read as finished at most, never as a negative remainder.
+	done = min(done, int64(total))
 	left := float64(total) - float64(done)
 	if left <= 0 {
 		return 0, true
