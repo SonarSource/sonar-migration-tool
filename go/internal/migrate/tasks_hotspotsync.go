@@ -508,6 +508,47 @@ func classifyAndCountHotspots(all []matchableHotspot) ([]classifiedHotspot, hots
 	return items, counts
 }
 
+// hotspotsToVisit selects the hotspots the sync works on (#699). Normally every
+// hotspot is visited, because each one lands on SonarQube Cloud as an ordinary
+// issue that has to be tagged sqs-hotspot and back-linked (#423). With fast
+// sync that is traded away for the untriaged ones — TO_REVIEW and no user
+// comment, zero changes on the source — so they are dropped here, before
+// anything is done for them: they would otherwise still cost the indexing
+// wait, a bulk fetch of Cloud issues for their rules, and a pass of the
+// dispatch loop, only to be skipped at the very last step.
+func hotspotsToVisit(e *Executor, items []classifiedHotspot) []classifiedHotspot {
+	if !e.FastSync {
+		return items
+	}
+	kept := make([]classifiedHotspot, 0, len(items))
+	for _, it := range items {
+		if hotspotCountsAsWork(e, it.cat) {
+			kept = append(kept, it)
+		}
+	}
+	return kept
+}
+
+// logNothingToSync explains why a project's hotspot sync ended at once: it
+// has no hotspots at all, or, with fast sync, only untriaged ones (#699).
+func logNothingToSync(e *Executor, cloudKey string, sourceTotal, untriaged int) {
+	if untriaged > 0 {
+		e.Logger.Info("syncHotspotMetadata: fast sync leaves nothing to sync for this project, skipping the indexing wait and the Cloud lookups",
+			"project", cloudKey, "source_total", sourceTotal, "untriaged_skipped", untriaged)
+		return
+	}
+	e.Logger.Info("syncHotspotMetadata: no source hotspots to sync", "project", cloudKey, "source_total", sourceTotal)
+}
+
+// hotspotsOf returns the hotspots of items, in order.
+func hotspotsOf(items []classifiedHotspot) []matchableHotspot {
+	out := make([]matchableHotspot, len(items))
+	for i, it := range items {
+		out[i] = it.h
+	}
+	return out
+}
+
 // buildBranchIndexes builds one cloudIssueIndex per branch present among
 // all's hotspots (#527's bulk-fetch, see buildCloudIssueIndex). A branch
 // whose index build fails is recorded in the returned failure set rather
@@ -587,8 +628,12 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 	items, counts := classifyAndCountHotspots(all)
 	result.Stats.Actionable = int64(counts.eligible + counts.ack)
 	result.Stats.AckDemoted = int64(counts.ack)
+	// #699: with fast sync, drop the untriaged hotspots now. A project whose
+	// hotspots are all untriaged is then finished without waiting for Cloud
+	// indexing or fetching a single Cloud issue.
+	items = hotspotsToVisit(e, items)
 	if len(items) == 0 {
-		e.Logger.Info("syncHotspotMetadata: no source hotspots to sync", "project", input.CloudKey, "source_total", len(sourceHotspots))
+		logNothingToSync(e, input.CloudKey, len(sourceHotspots), counts.excluded)
 		return result
 	}
 
@@ -639,7 +684,7 @@ func syncProjectHotspots(ctx context.Context, e *Executor, input syncHotspotInpu
 	// which was the actual cost driver since every hotspot (eligible or
 	// not) had to be resolved for tagging (#423). Built as an in-memory
 	// index; per-hotspot resolution below is then a zero-network lookup.
-	indexes, failedBranches := buildBranchIndexes(ctx, e, input, all)
+	indexes, failedBranches := buildBranchIndexes(ctx, e, input, hotspotsOf(items))
 
 	// 4. Resolve + dispatch every hotspot from the cached index. Race-
 	// safety: items/indexes are read-only from here, each goroutine takes
