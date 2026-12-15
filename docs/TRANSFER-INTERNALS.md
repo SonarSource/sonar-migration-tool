@@ -131,7 +131,7 @@ statement of `runTransfer`.
    MapProjectStructure   <= getNewCodePeriods, getBindings, getProjectBindings,
    |                         getProjectDetails (*.jsonl)  -> []Binding, []Project
    |
-   |    blank branch -> master ;  REFERENCE_BRANCH / SPECIFIC_ANALYSIS dropped
+   |    blank branch -> master ;  REFERENCE_BRANCH dropped ; SPECIFIC_ANALYSIS -> previous_version when its baseline exists (#696), else dropped
         |
         v
 
@@ -395,7 +395,7 @@ flowchart TB
 
         ST_GET["📂 Find the latest extract folder<br/><i>Looks inside your migration-files folder to find the most recent download,<br/>identified by the server URL recorded in extract.json.</i>"]
 
-        ST_MAP["🗺️ Build project &amp; branch table<br/><i>Reads the downloaded project details and figures out:<br/>which branches exist, what the 'new code' period is,<br/>and which DevOps repository each project is bound to.<br/>Drops unsupported branch types (reference branches, specific-analysis branches).<br/>A blank branch name is normalised to 'master'.</i>"]
+        ST_MAP["🗺️ Build project &amp; branch table<br/><i>Reads the downloaded project details and figures out:<br/>which branches exist, what the 'new code' period is,<br/>and which DevOps repository each project is bound to.<br/>Drops unsupported branch types (reference branches; specific-analysis branches too when their baseline analysis is gone — otherwise they become previous version with two analyses).<br/>A blank branch name is normalised to 'master'.</i>"]
 
         ST_ORG["🏢 Stamp the target organisation on every row — KEY STEP<br/><i>Every project row gets the SonarCloud organisation key filled in.<br/>This happens here once so the migrate step never has to look it up again.<br/>This is why you pass --default_organization when running transfer.</i>"]
 

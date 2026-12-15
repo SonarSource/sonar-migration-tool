@@ -315,6 +315,7 @@ func TestTier2_PathB_FullPipeline(t *testing.T) {
 		)
 		requireExit(t, res, 0, "migrate")
 		assertNoPanics(t, res.combined())
+		assertBaselineScansSubmitted(t, exportDir)
 	})
 
 	t.Run("regtest", func(t *testing.T) {
@@ -940,4 +941,153 @@ func assertTotalDurationSane(t *testing.T, lines []string, observedWallClock tim
 		return
 	}
 	logf(t, "report_accuracy: no duration-like line found near \"duration\"/\"elapsed\"; skipping Assertion C\n")
+}
+
+// readRunRows reads every JSON record of one task's results.*.jsonl under
+// runDir (empty when the task wrote none).
+func readRunRows(t *testing.T, runDir, task string) []map[string]any {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(runDir, task, "results.*.jsonl"))
+	if err != nil {
+		t.Fatalf("listing %s results: %v", task, err)
+	}
+	var rows []map[string]any
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("reading %q: %v", f, err)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			var row map[string]any
+			if line != "" && json.Unmarshal([]byte(line), &row) == nil {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows
+}
+
+// countCompletedCESubmits counts the successful /api/ce/submit calls in a
+// requests.log. Only parsed request_completed entries with a non-error status
+// count, so start lines, failures and unparseable lines are ignored.
+func countCompletedCESubmits(t *testing.T, path string) int {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("opening %s: %v", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	n := 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
+	for sc.Scan() {
+		var entry map[string]any
+		if json.Unmarshal([]byte(strings.TrimSpace(sc.Text())), &entry) != nil || entry["process_type"] != "request_completed" {
+			continue
+		}
+		payload, _ := entry["payload"].(map[string]any)
+		if payload == nil || payload["method"] != "POST" {
+			continue
+		}
+		if u, _ := payload["url"].(string); !strings.HasSuffix(u, "/api/ce/submit") {
+			continue
+		}
+		if status, ok := payload["status"].(float64); ok && status >= 400 {
+			continue
+		}
+		if st, _ := entry["status"].(string); st == "failure" {
+			continue
+		}
+		n++
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	return n
+}
+
+// assertBaselineScansSubmitted covers #696: a branch whose new code period is
+// PREVIOUS_VERSION or SPECIFIC_ANALYSIS gets a second, backdated analysis
+// ahead of its latest one. The harness holds no SonarQube Cloud token (see
+// smokeConfig) and requests.log does not record multipart bodies, so the
+// submissions cannot be attributed to a project or branch from the log. The
+// check is therefore scoped to what the migrate run itself migrated: from the
+// importProjectData rows it takes the branches imported successfully, joins
+// the extract's baselines to them (source key -> cloud key through
+// createProjects), and requires at least one submission per migrated branch
+// plus one per migrated baseline branch. Baselines of branches that were not
+// imported successfully are not expected and are logged. Skips itself, with a
+// log line, when the source has no baseline, the run left no requests.log or
+// no branch was imported.
+func assertBaselineScansSubmitted(t *testing.T, exportDir string) {
+	t.Helper()
+	baselines := readNewCodeBaselines(t, extractRunDir(t, exportDir))
+	if len(baselines) == 0 {
+		logf(t, "baseline_scans: source project has no PREVIOUS_VERSION / SPECIFIC_ANALYSIS branch, skipping\n")
+		return
+	}
+	runDir := latestRunDir(t, exportDir)
+	logPath := filepath.Join(runDir, "requests.log")
+	if !fileExists(logPath) {
+		logf(t, "baseline_scans: no requests.log in the migrate run dir, skipping\n")
+		return
+	}
+	type branchID struct{ cloudKey, branch string }
+	migrated := map[branchID]bool{}
+	for _, r := range readRunRows(t, runDir, "importProjectData") {
+		key, _ := r["cloud_project_key"].(string)
+		branch, _ := r["branch"].(string)
+		if status, _ := r["status"].(string); strings.EqualFold(status, "success") && key != "" && branch != "" {
+			migrated[branchID{key, branch}] = true
+		}
+	}
+	if len(migrated) == 0 {
+		logf(t, "baseline_scans: the migrate run imported no branch successfully, skipping\n")
+		return
+	}
+	cloudKeys := map[[2]string]string{}
+	for _, r := range readRunRows(t, runDir, "createProjects") {
+		key, _ := r["key"].(string)
+		server, _ := r["server_url"].(string)
+		cloud, _ := r["cloud_project_key"].(string)
+		cloudKeys[[2]string{server, key}] = cloud
+	}
+	expected := len(migrated)
+	var migratedBaselines []newCodeBaseline
+	for _, b := range baselines {
+		if migrated[branchID{cloudKeys[[2]string{b.ServerURL, b.ProjectKey}], b.Branch}] {
+			expected++
+			migratedBaselines = append(migratedBaselines, b)
+		} else {
+			logf(t, "baseline_scans: baseline of %s / %s was not imported successfully (or has no cloud mapping), not expected\n", b.ProjectKey, b.Branch)
+		}
+	}
+	if got := countCompletedCESubmits(t, logPath); got < expected {
+		t.Errorf("baseline_scans: %d migrated branch(es) incl. their baselines need at least %d report submissions, requests.log shows %d completed", len(migrated), expected, got)
+	}
+	assertSpecificAnalysisReported(t, exportDir, migratedBaselines)
+}
+
+// assertSpecificAnalysisReported checks the #696 report output for a source
+// branch with specific-analysis new code and a migrated baseline: the
+// migration summary carries the limitation bullet naming it. Skips with an
+// explicit log line when the fixture has no such branch or no summary.
+func assertSpecificAnalysisReported(t *testing.T, exportDir string, baselines []newCodeBaseline) {
+	t.Helper()
+	found := false
+	for _, b := range baselines {
+		found = found || b.NCDType == "SPECIFIC_ANALYSIS"
+	}
+	if !found {
+		logf(t, "baseline_scans: fixture has no migrated SPECIFIC_ANALYSIS baseline, skipping the report Details / limitation assertions\n")
+		return
+	}
+	md, err := os.ReadFile(filepath.Join(exportDir, "migration_summary.md"))
+	if err != nil {
+		logf(t, "baseline_scans: no migration_summary.md (%v), skipping the report Details / limitation assertions\n", err)
+		return
+	}
+	if !strings.Contains(string(md), "does not support new code defined by a specific analysis") {
+		t.Errorf("baseline_scans: the source has a SPECIFIC_ANALYSIS branch with a baseline, but migration_summary.md has no specific-analysis limitation bullet")
+	}
 }

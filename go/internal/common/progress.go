@@ -131,6 +131,7 @@ var ProgressLogInterval = map[string]int64{
 	"getProjectHotspotsFull":  50,
 	"getProjectComponentTree": 50,
 	"getProjectVersions":      50,
+	"getNewCodeBaselines":     50,
 	// <2 items/s.
 	"setProjectWebhooks":         10,
 	"configurePortfolios":        10,

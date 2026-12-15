@@ -300,6 +300,48 @@ branch whether or not `--migrate_history` is set, unlike the historical
 points described below. Only the analysis's own stamped date changes; other
 fallback dates used elsewhere in the import are untouched.
 
+### Two analyses for previous-version new code
+<!-- updated: 2026-12-11_00:00:00 -->
+
+SonarQube Cloud can only report metrics on new code when a branch has at least
+two analyses to compare. A branch whose new code period is **previous version**
+therefore gets **two** analyses on the target instead of one (issue #696):
+
+1. a backdated **baseline** analysis — the last analysis of the version before
+   the current one on SonarQube Server, where the new code period starts —
+   carrying that analysis's project-level measures, then
+2. the branch's regular current-snapshot analysis (the latest scan).
+
+The baseline is submitted before the regular import, in chronological order,
+with the same synthetic-snapshot mechanism as `--migrate_history`. A branch
+whose new code period is a **number of days** or a **reference branch** keeps
+today's behavior: a single analysis.
+
+This is **on by default** — there is no flag to enable it, and it does not
+depend on `--migrate_history` (when both apply, the baseline is merged into the
+replayed points, never submitted twice). `extract` adds the `getNewCodeBaselines`
+task: for each eligible branch it makes one `/api/project_analyses/search` call
+and one `/api/measures/search_history` call. Branches on other new code types
+cost nothing extra.
+
+**Specific analysis.** SonarQube Cloud has no "specific analysis" new code
+definition. When the chosen analysis still exists on the source (the
+`getNewCodeBaselines` record is present), the branch is migrated with the same
+two analyses — one at the chosen analysis, one for the latest — and the
+project's new code is set to **previous version** on SonarQube Cloud. If the
+chosen analysis shares the latest analysis's project version, the baseline is
+stamped with a distinct version so SonarQube Cloud can tell them apart. Such a
+project is rated **Near Full Migration** (never Partial for this alone), and the
+predictive and migration reports list the affected projects and branches. A
+non-main branch with its own specific analysis and a baseline is handled the
+same way and is not counted as a dropped per-branch new code definition.
+
+When the chosen analysis is no longer available (purged), there is no baseline
+and no second analysis: the project falls back to the SonarQube Cloud
+organization default, like a reference-branch new code, and is rated **Partial**.
+Branches that are not migrated (no data, or over the branch limit) are not
+listed.
+
 ### Project history migration (`--migrate_history`) — PoC
 <!-- updated: 2026-10-05_00:00:00 -->
 
