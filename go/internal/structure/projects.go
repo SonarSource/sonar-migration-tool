@@ -158,8 +158,21 @@ func MapNewCodeDefinitions(directory string, mapping ExtractMapping) map[string]
 	return result
 }
 
+// ProjectFilter reports whether the project with the given source server URL
+// and key belongs in the structure output. A nil ProjectFilter keeps every
+// project.
+type ProjectFilter func(serverURL, key string) bool
+
 // MapProjectStructure reads extract data and produces unique bindings and projects.
 func MapProjectStructure(directory string, mapping ExtractMapping) ([]Binding, []Project) {
+	return MapProjectStructureFiltered(directory, mapping, nil)
+}
+
+// MapProjectStructureFiltered is MapProjectStructure limited to the projects
+// keep accepts. Filtered-out projects are dropped before anything is derived
+// from them, so binding project counts (and therefore which organizations
+// appear), and the shared-repo-binding flag, reflect only the kept projects.
+func MapProjectStructureFiltered(directory string, mapping ExtractMapping, keep ProjectFilter) ([]Binding, []Project) {
 	newCodeDefs := MapNewCodeDefinitions(directory, mapping)
 
 	// Build binding map: serverURL+key → binding data.
@@ -208,6 +221,7 @@ func MapProjectStructure(directory string, mapping ExtractMapping) ([]Binding, [
 
 	detailItems, _ := ReadExtractData(directory, mapping, "getProjectDetails")
 	detailItems = withoutFailedProjects(detailItems, failedProjectKeys(directory, mapping))
+	detailItems = keptProjects(detailItems, keep)
 	for _, item := range detailItems {
 		var detail map[string]any
 		json.Unmarshal(item.Data, &detail)
@@ -384,6 +398,20 @@ func withoutFailedProjects(items []ExtractItem, failed map[string]bool) []Extrac
 	kept := items[:0:0]
 	for _, item := range items {
 		if !failed[item.ServerURL+common.ExtractField(item.Data, "key")] {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
+// keptProjects returns the project items keep accepts; a nil keep keeps all.
+func keptProjects(items []ExtractItem, keep ProjectFilter) []ExtractItem {
+	if keep == nil {
+		return items
+	}
+	kept := items[:0:0]
+	for _, item := range items {
+		if keep(item.ServerURL, common.ExtractField(item.Data, "key")) {
 			kept = append(kept, item)
 		}
 	}

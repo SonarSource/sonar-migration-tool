@@ -117,7 +117,7 @@ func init() {
 	f.String(flagKeyFilePath, "", "Path to client mTLS key file for the source server (maps to source.key_file_path)")
 	f.String(flagCertPassword, "", "Password for the source server mTLS client certificate (maps to source.cert_password)")
 	f.Bool(flagInsecure, false, insecureFlagHelp)
-	f.Bool(flagFastSync, false, "Skip tagging and back-linking hotspots/issues with zero user changes on the source (original state, no comments, no custom tags). Defaults to false (every hotspot is tagged and back-linked). #527.")
+	f.Bool(flagFastSync, false, "Sync only the hotspots that are not in TO_REVIEW state. Defaults to false, which also syncs TO_REVIEW hotspots that carry a user comment (SonarQube's own technical comments do not count). A TO_REVIEW hotspot that is not selected is not visited at all: no lookup on the target, no tag, no back-link. #527, #699.")
 	f.Int(flagMaxIssueComments, 0, fmt.Sprintf("Max most-recent source comments replayed onto each synced issue/hotspot (default %d, max %d) — reduces "+scCloudName+" API pressure on long comment threads (#571). (maps to max_issue_comments)", migrate.DefaultMaxIssueComments, migrate.MaxAllowedIssueComments))
 	// --debug is inherited from the persistent root flag; see cmd/root.go.
 }

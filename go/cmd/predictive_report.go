@@ -45,6 +45,7 @@ func init() {
 	f.String("config", "", "Path to JSON configuration file (same shape as extract --config); export_directory and default_organization are read from it")
 	f.String("export_directory", "", "Root directory containing extract data and the mapping CSVs")
 	f.Bool(flagUseSLBForReferenceBranchNewCode, false, "Predict the migration with the use_slb_for_reference_branch_new_code option on, so the report no longer suggests it. Also read from the config file (maps to use_slb_for_reference_branch_new_code).")
+	f.Bool(flagFastSync, false, "Predict the migration with fast_sync on: only hotspots that are not in TO_REVIEW state are synced, even if they carry a user comment. Also read from the config file (fast_sync).")
 	f.String("default_organization", "", "SonarQube Cloud organization key assumed for every project when organizations.csv has no mapping defined; ignored (with a WARN) when any row already carries a sonarcloud_org_key")
 }
 
@@ -59,11 +60,15 @@ func runPredictiveReport(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	useSLB, err := resolvePredictiveReportUseSLB(cmd)
+	migrateCfg, err := loadPredictiveReportMigrateConfig(cmd)
 	if err != nil {
 		return err
 	}
-	pdfPath, err := predict.GeneratePredictiveReportWithOptions(exportDir, defaultOrg, useSLB)
+	opts := predict.Options{
+		UseSLB:   flagBool(cmd, flagUseSLBForReferenceBranchNewCode) || migrateCfg.UseSLBForReferenceBranchNewCode,
+		FastSync: flagBool(cmd, flagFastSync) || migrateCfg.FastSync,
+	}
+	pdfPath, err := predict.GeneratePredictiveReportWithOptions(exportDir, defaultOrg, opts)
 	if err != nil {
 		return err
 	}
@@ -126,20 +131,24 @@ func resolvePredictiveReportDefaultOrg(cmd *cobra.Command) (string, error) {
 	return org, nil
 }
 
-// resolvePredictiveReportUseSLB reports whether the migration being predicted
-// uses use_slb_for_reference_branch_new_code (#655): the flag turns it on,
-// otherwise the config file's value (resolved as migrate does) applies.
-func resolvePredictiveReportUseSLB(cmd *cobra.Command) (bool, error) {
-	if v, _ := cmd.Flags().GetBool(flagUseSLBForReferenceBranchNewCode); v {
-		return true, nil
-	}
+// loadPredictiveReportMigrateConfig reads the migrate settings the predicted
+// migration would run with from --config, resolved as migrate resolves them:
+// use_slb_for_reference_branch_new_code (#655) and fast_sync (#699). Without
+// --config it is the zero value, so only the flags apply.
+func loadPredictiveReportMigrateConfig(cmd *cobra.Command) (migrate.MigrateConfig, error) {
 	configFile, _ := cmd.Flags().GetString("config")
 	if configFile == "" {
-		return false, nil
+		return migrate.MigrateConfig{}, nil
 	}
 	cfg, err := migrate.LoadMigrateConfigFile(configFile)
 	if err != nil {
-		return false, fmt.Errorf("loading config %s: %w", configFile, err)
+		return migrate.MigrateConfig{}, fmt.Errorf("loading config %s: %w", configFile, err)
 	}
-	return cfg.UseSLBForReferenceBranchNewCode, nil
+	return cfg, nil
+}
+
+// flagBool reads a bool flag, false when it is not defined on cmd.
+func flagBool(cmd *cobra.Command, name string) bool {
+	v, _ := cmd.Flags().GetBool(name)
+	return v
 }

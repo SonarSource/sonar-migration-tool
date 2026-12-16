@@ -82,7 +82,7 @@ func init() {
 	f.Bool("skip_profiles", false, "Skip quality profile migration/provisioning in SonarQube Cloud")
 	f.Bool(flagSkipIssueSync, false, "Skip the final per-issue and per-hotspot metadata sync (#299). Same semantics as the skip_issue_sync config-file field — defaults to false (sync happens); pass the flag to skip.")
 	f.Bool(flagSkipProjectDataMigration, false, "Skip the entire project-data migration: importProjectData and the trailing per-issue/per-hotspot sync (#303). Defaults to false (data is migrated); pass the flag to skip.")
-	f.Bool(flagFastSync, false, "Skip tagging and back-linking hotspots/issues with zero user changes on the source (original state, no comments, no custom tags). Defaults to false (every hotspot is tagged and back-linked). #527.")
+	f.Bool(flagFastSync, false, "Sync only the hotspots that are not in TO_REVIEW state. Defaults to false, which also syncs TO_REVIEW hotspots that carry a user comment (SonarQube's own technical comments do not count). A TO_REVIEW hotspot that is not selected is not visited at all: no lookup on the target, no tag, no back-link. #527, #699.")
 	f.Bool(flagUseSLBForReferenceBranchNewCode, false, useSLBFlagUsage+" (maps to use_slb_for_reference_branch_new_code)")
 	f.Bool(flagMigrateHistory, false, "PoC: replay each project's extracted historical analysis snapshots as separate, backdated analyses on the target, per migrated branch (every branch, not just main — #625), before that branch's regular current-snapshot import (#554). Defaults to false; requires extract to have run with --migrate_history too.")
 	f.String("default_organization", "", "SonarQube Cloud organization to migrate every project into when organizations.csv has no mapping defined. Ignored if any mapping is present.")

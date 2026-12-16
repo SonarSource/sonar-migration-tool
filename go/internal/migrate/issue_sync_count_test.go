@@ -11,21 +11,14 @@ import (
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
 )
 
-// TestHotspotCountsAsWork: every hotspot is work, except that with fast sync an
-// untriaged one is skipped without any call (#718).
+// TestHotspotCountsAsWork: every hotspot the sync selects is work; the excluded
+// ones are never visited, so they are not (#699).
 func TestHotspotCountsAsWork(t *testing.T) {
-	e := &Executor{}
-	for _, cat := range []hotspotSyncCategory{hotspotCategoryEligible, hotspotCategoryAcknowledged, hotspotCategoryExcluded} {
-		if !hotspotCountsAsWork(e, cat) {
-			t.Errorf("without fast sync, category %v must count as work", cat)
-		}
+	if !hotspotCountsAsWork(hotspotCategoryEligible) || !hotspotCountsAsWork(hotspotCategoryAcknowledged) {
+		t.Error("eligible and acknowledged hotspots are work")
 	}
-	e.FastSync = true
-	if hotspotCountsAsWork(e, hotspotCategoryExcluded) {
-		t.Error("with fast sync, an untriaged hotspot must not count as work")
-	}
-	if !hotspotCountsAsWork(e, hotspotCategoryEligible) || !hotspotCountsAsWork(e, hotspotCategoryAcknowledged) {
-		t.Error("with fast sync, eligible and acknowledged hotspots still count as work")
+	if hotspotCountsAsWork(hotspotCategoryExcluded) {
+		t.Error("an excluded hotspot is never visited, so it is not work")
 	}
 }
 
@@ -33,15 +26,13 @@ func TestHotspotCountsAsWork(t *testing.T) {
 func TestCountSyncItems(t *testing.T) {
 	e := &Executor{}
 	e.countIssueSynced()
-	e.countHotspotSynced(hotspotCategoryEligible) // nothing registered: must not panic
+	e.countHotspotSynced() // nothing registered: must not panic
 
 	e.IssueSyncProgress = common.NewProgressLogger(nil, syncIssueItemsTask, 4)
 	e.HotspotSyncProgress = common.NewProgressLogger(nil, syncHotspotItemsTask, 4)
 	e.countIssueSynced()
 	e.countIssueSynced()
-	e.countHotspotSynced(hotspotCategoryEligible)
-	e.FastSync = true
-	e.countHotspotSynced(hotspotCategoryExcluded) // never counted as work under fast sync
+	e.countHotspotSynced()
 	if d, n := e.IssueSyncProgress.Counts(); d != 2 || n != 4 {
 		t.Errorf("issues = %d/%d, want 2/4", d, n)
 	}
@@ -73,7 +64,7 @@ func TestIssueSyncItemTotalsNothingExtracted(t *testing.T) {
 }
 
 // syncCountFixture extracts one project with two issues (one triaged, one not)
-// and two distinct hotspots, and returns an executor with a tracker whose plan
+// and two distinct hotspots (one reviewed, one untouched TO_REVIEW), and returns an executor with a tracker whose plan
 // holds both syncs.
 func syncCountFixture(t *testing.T) (*Executor, [][]string) {
 	t.Helper()
@@ -99,17 +90,16 @@ func syncCountFixture(t *testing.T) (*Executor, [][]string) {
 }
 
 // TestIssueSyncItemTotals: only the issue carrying a manual change counts, and
-// every hotspot counts without fast sync. With fast sync, an untriaged hotspot
-// that the sync skips without a call does not.
+// only the hotspot the sync selects: the reviewed one. The untouched TO_REVIEW
+// hotspot is never visited (#699), so it is not work in either mode.
 func TestIssueSyncItemTotals(t *testing.T) {
 	e, _ := syncCountFixture(t)
-	issues, hotspots := issueSyncItemTotals(e)
-	if issues != 1 || hotspots != 2 {
-		t.Errorf("totals = %d issues, %d hotspots, want 1, 2", issues, hotspots)
-	}
-	e.FastSync = true
-	if _, fast := issueSyncItemTotals(e); fast > hotspots {
-		t.Errorf("fast sync hotspots = %d, must not exceed %d", fast, hotspots)
+	for _, fastSync := range []bool{false, true} {
+		e.FastSync = fastSync
+		issues, hotspots := issueSyncItemTotals(e)
+		if issues != 1 || hotspots != 1 {
+			t.Errorf("fast_sync=%v: totals = %d issues, %d hotspots, want 1, 1", fastSync, issues, hotspots)
+		}
 	}
 }
 
@@ -124,8 +114,8 @@ func TestRegisterIssueSyncProgress(t *testing.T) {
 	if d, n := e.IssueSyncProgress.Counts(); d != 0 || n != 1 {
 		t.Errorf("issues = %d/%d, want 0/1", d, n)
 	}
-	if d, n := e.HotspotSyncProgress.Counts(); d != 0 || n != 2 {
-		t.Errorf("hotspots = %d/%d, want 0/2", d, n)
+	if d, n := e.HotspotSyncProgress.Counts(); d != 0 || n != 1 {
+		t.Errorf("hotspots = %d/%d, want 0/1", d, n)
 	}
 
 	if got, want := syncItemConcurrency(e)(), e.ConcurrencyLimiter.Current()*nestedSyncLoopConcurrency; got != want {
