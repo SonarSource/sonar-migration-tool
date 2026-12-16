@@ -19,7 +19,9 @@ jobs:
         with:
           go-version: '1.25'
       - name: Configure Go to resolve modules through Repox
-        uses: ./.github/actions/config-go
+        uses: SonarSource/ci-github-actions/config-go@feat/jcarsique/BUILD-16656-goRepoxProxy
+        with:
+          repox-url: https://repox.jfrog.io
       - name: Run Go library tests with coverage
         working-directory: lib/sq-api-go
         run: go test ./... -coverprofile=coverage.out -count=1
@@ -87,7 +89,9 @@ jobs:
         with:
           go-version: '1.25'
       - name: Configure Go to resolve modules through Repox
-        uses: ./.github/actions/config-go
+        uses: SonarSource/ci-github-actions/config-go@feat/jcarsique/BUILD-16656-goRepoxProxy
+        with:
+          repox-url: https://repox.jfrog.io
       - name: Compute release version
         id: release_version
         run: |
