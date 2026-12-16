@@ -898,10 +898,12 @@ func transferProjectFilter(cfg transferConfig, projectKeys []string) structure.P
 		want[k] = true
 	}
 	// Extract records the server URL normalised with a trailing slash; the
-	// configured URL may or may not carry one.
+	// configured URL may or may not carry one. Scheme and host are
+	// case-insensitive, so compare without regard to case rather than
+	// emptying projects.csv over "HTTPS://SQ.example.com".
 	wantURL := strings.TrimRight(cfg.sourceURL, "/")
 	return func(serverURL, key string) bool {
-		return want[key] && strings.TrimRight(serverURL, "/") == wantURL
+		return want[key] && strings.EqualFold(strings.TrimRight(serverURL, "/"), wantURL)
 	}
 }
 

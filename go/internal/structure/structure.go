@@ -93,6 +93,10 @@ func RunMappings(exportDirectory string) error {
 // such gap — an empty list is the real answer — and keeping the old file
 // would carry an earlier run's gates, profiles, templates or groups into
 // this one.
+//
+// Only call it from a flow that extracts every category. It applies to all
+// mapping CSVs at once, so a flow that extracts only some categories would
+// lose the #664 protection for the others.
 func RunMappingsRegenerate(exportDirectory string) error {
 	return runMappings(exportDirectory, false)
 }

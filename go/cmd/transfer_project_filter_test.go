@@ -20,6 +20,7 @@ func TestTransferProjectFilter(t *testing.T) {
 		{"https://sq.example.com/", "my-project", true}, // extract stores the URL with a trailing slash
 		{"https://sq.example.com", "my-project", true},
 		{"https://sq.example.com/", "BANKING_core", true},
+		{"HTTPS://SQ.example.com/", "my-project", true}, // scheme and host are case-insensitive
 		{"https://sq.example.com/", "my-project-api", false},
 		{"https://sq.example.com/", "other", false},
 		{"https://other-sq.example.com/", "my-project", false}, // another server's extract in the directory
