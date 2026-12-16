@@ -699,20 +699,24 @@ func runTransfer(cmd *cobra.Command, _ []string) error {
 
 	ctx := cmd.Context()
 
-	skipped, err := runTransferExtract(ctx, cfg)
+	projectKeys, skipped, err := runTransferExtract(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	warnSkippedProjects(skipped)
 
-	if err := runTransferStructure(cfg); err != nil {
+	// Structure and migrate are limited to projectKeys — the exact keys this
+	// run matched on the source and extracted — not to the raw pattern: a
+	// reused export directory can hold an earlier extract of a project that
+	// still matches the pattern but no longer exists on the source.
+	if err := runTransferStructure(cfg, projectKeys); err != nil {
 		return err
 	}
 	if err := runTransferMappings(cfg); err != nil {
 		return err
 	}
 
-	runID, err := runTransferMigrate(ctx, cfg)
+	runID, err := runTransferMigrate(ctx, cfg, projectKeys)
 	if err != nil {
 		return err
 	}
@@ -783,13 +787,15 @@ func resolveTransferProjectKeys(ctx context.Context, cfg transferConfig) ([]stri
 	return matched, nil
 }
 
-func runTransferExtract(ctx context.Context, cfg transferConfig) ([]string, error) {
+// runTransferExtract extracts the projects matching the transfer's pattern
+// and returns their keys alongside the keys extract skipped.
+func runTransferExtract(ctx context.Context, cfg transferConfig) (projectKeys, skipped []string, err error) {
 	printPhase(1, 4, "Extracting from "+sqServerName+"...")
-	projectKeys, err := resolveTransferProjectKeys(ctx, cfg)
+	projectKeys, err = resolveTransferProjectKeys(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	skipped, err := extract.RunExtract(ctx, extract.ExtractConfig{
+	skipped, err = extract.RunExtract(ctx, extract.ExtractConfig{
 		URL:             cfg.sourceURL,
 		Token:           cfg.sourceToken,
 		ExportDirectory: cfg.exportDir,
@@ -818,7 +824,7 @@ func runTransferExtract(ctx context.Context, cfg transferConfig) ([]string, erro
 		BranchAnalyzedAfter: cfg.branchAnalyzedAfterSource,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("extract failed: %w", err)
+		return nil, nil, fmt.Errorf("extract failed: %w", err)
 	}
 	// #383 / #529: validateTransferConfig already required a project key
 	// pattern, but resolveTransferProjectKeys and validateTransferConfig
@@ -829,9 +835,9 @@ func runTransferExtract(ctx context.Context, cfg transferConfig) ([]string, erro
 	// clear error naming the missing key(s) rather than letting
 	// downstream phases fail with a confusing "no projects found".
 	if err := ensureTransferProjectExtracted(cfg, projectKeys); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return skipped, nil
+	return projectKeys, skipped, nil
 }
 
 // ensureTransferProjectExtracted reads the latest extract's getProjects
@@ -870,29 +876,98 @@ func ensureTransferProjectExtracted(cfg transferConfig, wantKeys []string) error
 		strings.Join(missing, ", "), flagProjectKeyRegexp, cfg.projectKey, cfg.sourceURL, strings.Join(missing, ","))
 }
 
-func runTransferStructure(cfg transferConfig) error {
+func runTransferStructure(cfg transferConfig, projectKeys []string) error {
 	printPhase(2, 4, "Building organization structure...")
-	if err := structure.RunStructure(cfg.exportDir, cfg.defaultOrganization); err != nil {
+	keep := transferProjectFilter(cfg, projectKeys)
+	if err := structure.RunStructureFiltered(cfg.exportDir, keep, cfg.defaultOrganization); err != nil {
 		return fmt.Errorf("structure failed: %w", err)
 	}
 	return nil
 }
 
+// transferProjectFilter limits transfer's structure step to the projects
+// this transfer migrates: projectKeys on the configured source server.
+// structure reads every extract in the export directory, so without this a
+// reused directory's earlier extracts (another project, a full extract,
+// another server) would add their projects to projects.csv — and, through
+// it, their quality gates, quality profiles, permission templates and
+// groups to the mappings RunMappings derives from projects.csv.
+func transferProjectFilter(cfg transferConfig, projectKeys []string) structure.ProjectFilter {
+	want := make(map[string]bool, len(projectKeys))
+	for _, k := range projectKeys {
+		want[k] = true
+	}
+	// Extract records the server URL normalised with a trailing slash; the
+	// configured URL may or may not carry one. Scheme and host are
+	// case-insensitive, so compare without regard to case rather than
+	// emptying projects.csv over "HTTPS://SQ.example.com".
+	wantURL := strings.TrimRight(cfg.sourceURL, "/")
+	return func(serverURL, key string) bool {
+		return want[key] && strings.EqualFold(strings.TrimRight(serverURL, "/"), wantURL)
+	}
+}
+
+// matchNoProjectKey never matches, anchored or not: no position is both a
+// word boundary (\b) and not one (\B).
+const matchNoProjectKey = `\b\B`
+
+// exactProjectKeysPattern returns a pattern that, once migrate anchors it
+// as ^(?:...)$, matches exactly the given keys and nothing else. It fails
+// closed: an empty list yields a pattern that matches nothing, because an
+// empty ProjectKeyFilter means "no filter" and would migrate every project
+// in projects.csv. (resolveTransferProjectKeys already errors when nothing
+// matches, so this is a guard, not a reachable path today.)
+func exactProjectKeysPattern(projectKeys []string) string {
+	if len(projectKeys) == 0 {
+		return matchNoProjectKey
+	}
+	quoted := make([]string, len(projectKeys))
+	for i, k := range projectKeys {
+		quoted[i] = regexp.QuoteMeta(k)
+	}
+	return strings.Join(quoted, "|")
+}
+
 func runTransferMappings(cfg transferConfig) error {
 	printPhase(3, 4, "Generating entity mappings...")
-	if err := structure.RunMappings(cfg.exportDir); err != nil {
+	// Regenerate, never keep: transfer extracts every category, so an empty
+	// mapping is the real answer and an earlier run's CSV must not survive.
+	if err := structure.RunMappingsRegenerate(cfg.exportDir); err != nil {
 		return fmt.Errorf("mappings failed: %w", err)
 	}
 	return nil
 }
 
-func runTransferMigrate(ctx context.Context, cfg transferConfig) (string, error) {
+func runTransferMigrate(ctx context.Context, cfg transferConfig, projectKeys []string) (string, error) {
 	printPhase(4, 4, "Migrating to "+scCloudName+"...")
-	// DefaultOrganization is intentionally left unset: structure has
-	// already pre-populated sonarcloud_org_key for every row using
-	// cfg.defaultOrganization, so passing it again would trigger the
-	// "mapping defined, default ignored" WARN in applyOrgMapping.
-	runID, err := migrate.RunMigrate(ctx, migrate.MigrateConfig{
+	runID, err := migrate.RunMigrate(ctx, transferMigrateConfig(cfg, projectKeys))
+	if err != nil {
+		return "", fmt.Errorf("migrate failed: %w", err)
+	}
+	return runID, nil
+}
+
+// transferMigrateConfig builds the migrate phase's config for a transfer.
+//
+// ProjectKeyFilter limits migrate to projectKeys, the exact keys this
+// transfer matched on the source and extracted. Without it, migrate
+// migrates every project in projects.csv — and structure builds that file
+// from the export directory's merged extract view (the latest full extract
+// plus every newer partial one), so a reused export directory holding an
+// earlier full extract, or earlier transfers of other projects, would
+// migrate all of those projects too. The filter is built from the matched
+// keys rather than the raw pattern so a stale project that still matches
+// a broad pattern, but was not extracted in this run, is not migrated.
+// transferProjectFilter already keeps such projects out of projects.csv;
+// this is the second guard, at the step that creates projects.
+//
+// DefaultOrganization is intentionally left unset: structure has
+// already pre-populated sonarcloud_org_key for every row using
+// cfg.defaultOrganization, so passing it again would trigger the
+// "mapping defined, default ignored" WARN in applyOrgMapping.
+func transferMigrateConfig(cfg transferConfig, projectKeys []string) migrate.MigrateConfig {
+	return migrate.MigrateConfig{
+		ProjectKeyFilter: exactProjectKeysPattern(projectKeys),
 		URL:              cfg.targetURL,
 		Token:            cfg.targetToken,
 		EnterpriseKey:    cfg.enterpriseKey,
@@ -920,11 +995,7 @@ func runTransferMigrate(ctx context.Context, cfg transferConfig) (string, error)
 		UseSLBForReferenceBranchNewCode: cfg.useSLBForReferenceBranchNewCode,
 		// #583 — a no-op unless set; independent of the source-side cutoff.
 		BranchAnalyzedAfter: cfg.branchAnalyzedAfterTarget,
-	})
-	if err != nil {
-		return "", fmt.Errorf("migrate failed: %w", err)
 	}
-	return runID, nil
 }
 
 func emitReports(exportDir, runID string) {
