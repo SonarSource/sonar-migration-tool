@@ -52,7 +52,19 @@ type ExtractConfig struct {
 	// with comments. Pair with migrate-side --skip_issue_sync so the
 	// trailing sync also skips. #398.
 	SkipIssueSync bool
-	Debug         bool // Enable HTTP request/response logging via SDK debug transport
+	// SourceOrganization, when non-empty, makes the source a SonarQube
+	// Cloud organization instead of a SonarQube Server (#552): every
+	// request carries organization=<key>, the Server-only tasks are left
+	// out of the plan and the bindings and new code periods are read
+	// through their Cloud equivalents. See cloud_source.go.
+	SourceOrganization string
+	// RepositoryOwnerMap rewrites the owner of the GitHub repositories read
+	// from a SonarQube Cloud source's project bindings (old owner → new
+	// owner), for repositories transferred to another GitHub organization
+	// since they were bound: SonarQube Cloud still reports the old owner,
+	// and the target organization can only bind repositories it sees (#552).
+	RepositoryOwnerMap map[string]string
+	Debug              bool // Enable HTTP request/response logging via SDK debug transport
 	// ProjectKeys, when non-empty, limits extraction to these project keys.
 	// The /api/projects/search endpoint filters server-side, so only the
 	// requested projects are fetched and all downstream per-project tasks
@@ -189,6 +201,10 @@ type Executor struct {
 	// every branch is selected. #583.
 	BranchAnalyzedAfter *time.Time
 
+	// RepositoryOwnerMap — see ExtractConfig. Only read on a SonarQube
+	// Cloud source (#552).
+	RepositoryOwnerMap map[string]string
+
 	mu              sync.Mutex
 	skippedProjects map[string]bool
 
@@ -221,7 +237,19 @@ type Executor struct {
 }
 
 // RecordSkipped marks a project as skipped due to insufficient privileges.
+//
+// On a SonarQube Cloud source (EditionCloud) it does not: a member who can
+// browse a project but not administer it gets 404 "Project doesn't exist"
+// from admin-only project endpoints such as api/permissions/groups, and
+// skipping the project there would drop its source code and issues, which
+// the member can read. The admin-only data is still left out by the request
+// that failed.
 func (e *Executor) RecordSkipped(projectKey string) {
+	if e.Edition == EditionCloud {
+		e.Logger.Debug("project kept: SonarQube Cloud source, admin-only data unreadable",
+			"project", projectKey)
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.skippedProjects == nil {
@@ -427,6 +455,7 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 	executor.MigrateHistory = cfg.MigrateHistory
 	executor.HistoryMaxPoints = cfg.HistoryMaxPoints
 	executor.HistoryMinIntervalDays = cfg.HistoryMinIntervalDays
+	executor.RepositoryOwnerMap = cfg.RepositoryOwnerMap
 	executor.restoreFailedProjects(failedBefore)
 
 	if cfg.BranchRegexp != "" {
@@ -500,6 +529,9 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 }
 
 func initClient(ctx context.Context, cfg ExtractConfig) (*sqapi.Client, *RawClient, common.Version, Edition, error) {
+	if cfg.isCloudSource() {
+		return initCloudSourceClient(ctx, cfg)
+	}
 	opts := baseSDKOptions(cfg)
 
 	version, err := detectVersion(ctx, cfg)
@@ -538,6 +570,10 @@ func ListAllProjectKeys(ctx context.Context, cfg ExtractConfig) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	if cfg.isCloudSource() {
+		// api/projects/search misses public projects on SonarQube Cloud.
+		return listCloudProjectKeys(ctx, raw)
+	}
 	items, err := raw.GetPaginated(ctx, PaginatedOpts{
 		Path:      "api/projects/search",
 		ResultKey: "components",
@@ -569,7 +605,11 @@ func prepareExtractDir(cfg ExtractConfig) (string, string, error) {
 func buildPlan(cfg ExtractConfig, edition Edition) (map[string]*TaskDef, [][]string, []string, error) {
 	allDefs := RegisterAll()
 	registry := BuildRegistry(allDefs)
-	registry = FilterByEdition(registry, edition)
+	if edition == EditionCloud {
+		registry = cloudSourceRegistry(registry)
+	} else {
+		registry = FilterByEdition(registry, edition)
+	}
 
 	var targets []string
 	if cfg.IncludeProjectData {

@@ -1,5 +1,17 @@
 # What's New
 
+# v1.4 - Unreleased
+
+## New features
+
+- **A SonarQube Cloud organization can be the source of a migration.** Setting `source.organization_key` in the config file points `extract`, `transfer` and `sync-issues` at a SonarQube Cloud organization instead of a SonarQube Server. Projects can then move, with their issues, triage state and bounded history, from one SonarQube Cloud organization to another, for example after their repositories moved to another GitHub organization.
+  - Every source request carries the organization, and version and edition detection is skipped: SonarQube Cloud reports `8.0.0.x` as its version, which would have selected the pre-10 code paths.
+  - Tasks with no SonarQube Cloud endpoint are left out of the plan.
+  - Bindings, new code periods and the main branch name are read through their SonarQube Cloud equivalents.
+  - `source.repository_owner_map` rewrites the GitHub owner of transferred repositories.
+  - Only GitHub.com bindings are carried over.
+  - See [docs/ADVANCED-CONFIG.md](docs/ADVANCED-CONFIG.md#sonarqube-cloud-organization-as-the-source). ([#552](https://github.com/SonarSource/sonar-migration-tool/issues/552))
+
 # v1.3 - Unreleased
 
 Changes introduced in `sonar-migration-tool` **1.3**, since the **1.2** release. Issue numbers refer to [GitHub issues](https://github.com/SonarSource/sonar-migration-tool/issues).

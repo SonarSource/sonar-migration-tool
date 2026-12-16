@@ -28,6 +28,8 @@ type ResetConfig struct {
 	EnterpriseKey string
 	Edition       string
 	URL           string
+	// APIURL — see MigrateConfig.APIURL.
+	APIURL string
 	// Concurrency — see MigrateConfig.Concurrency (#573): only seeds the
 	// starting point for the dynamic ConcurrencyLimiter.
 	Concurrency int
@@ -74,7 +76,7 @@ func RunReset(ctx context.Context, cfg ResetConfig) error {
 	cmdStart := time.Now()
 
 	cloudURL := cfg.URL
-	apiURL := strings.Replace(cloudURL, "https://", "https://api.", 1)
+	apiURL := cloudAPIURL(cloudURL, cfg.APIURL)
 
 	// Eager-construct the logger so we can install an HTTP debug logger when
 	// --debug is set.

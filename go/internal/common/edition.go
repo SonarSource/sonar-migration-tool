@@ -18,6 +18,11 @@ const (
 	EditionDeveloper  Edition = "developer"
 	EditionEnterprise Edition = "enterprise"
 	EditionDatacenter Edition = "datacenter"
+	// EditionCloud marks a SonarQube Cloud organization used as the extract
+	// source (#552). It is never parsed from a server response and is not
+	// part of AllEditions: the extract builds a dedicated task registry for
+	// it (see extract.cloudSourceRegistry).
+	EditionCloud Edition = "cloud"
 )
 
 // AllEditions is the full set of Server editions (not including Cloud teams/free).

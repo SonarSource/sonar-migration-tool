@@ -20,6 +20,7 @@ const (
 	EditionDeveloper  = common.EditionDeveloper
 	EditionEnterprise = common.EditionEnterprise
 	EditionDatacenter = common.EditionDatacenter
+	EditionCloud      = common.EditionCloud
 )
 
 // AllEditions is forwarded from common.

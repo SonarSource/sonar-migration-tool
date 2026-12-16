@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -944,7 +945,7 @@ func buildBranchReport(ctx context.Context, e *Executor, input importBranchInput
 
 	// Fetch SC quality profiles (CloudVoyager uses SC profile keys, not SQ keys).
 	// The CE validates that qprofile keys in the metadata exist in the SC instance.
-	scProfileByLang := buildSCProfileMap(ctx, e, input.OrgKey)
+	scProfileByLang := buildProjectSCProfileMap(ctx, e, input.OrgKey, input.CloudKey)
 
 	// #474 — a file whose language has no target quality profile makes the
 	// SonarQube Cloud CE reject the WHOLE report ("Report contains a file with
@@ -1542,8 +1543,8 @@ func loadExtractedIssues(e *Executor, serverURL, serverKey, branch string) []sca
 			RuleKey:      key,
 			Message:      extractField(item.Data, "message"),
 			Severity:     extractField(item.Data, "severity"),
-			StartLine:    extractInt32(item.Data, "textRange", "startLine"),
-			EndLine:      extractInt32(item.Data, "textRange", "endLine"),
+			StartLine:    issueStartLine(item.Data),
+			EndLine:      issueEndLine(item.Data),
 			StartOff:     extractInt32(item.Data, "textRange", "startOffset"),
 			EndOff:       extractInt32(item.Data, "textRange", "endOffset"),
 			Component:    extractField(item.Data, "component"),
@@ -1608,8 +1609,8 @@ func classifyExternalIssue(data json.RawMessage) (scanreport.ExternalIssueInput,
 		Message:            extractField(data, "message"),
 		Severity:           severity,
 		Type:               issueType,
-		StartLine:          extractInt32(data, "textRange", "startLine"),
-		EndLine:            extractInt32(data, "textRange", "endLine"),
+		StartLine:          issueStartLine(data),
+		EndLine:            issueEndLine(data),
 		StartOff:           extractInt32(data, "textRange", "startOffset"),
 		EndOff:             extractInt32(data, "textRange", "endOffset"),
 		Component:          extractField(data, "component"),
@@ -1627,6 +1628,26 @@ func classifyExternalIssue(data json.RawMessage) (scanreport.ExternalIssueInput,
 		CleanCodeAttribute: cleanCode,
 		Impacts:            impacts,
 	}, true
+}
+
+// issueStartLine and issueEndLine return an issue's lines, preferring its
+// textRange and falling back to the bare "line" field when it has none, as
+// loadExtractedHotspots does. Issues raised with a line but no range (for
+// example by AI-reported rules such as hunter-agent) would otherwise be
+// replayed with no location at all, and the metadata sync, which matches
+// issues by line, could never find their counterpart.
+func issueStartLine(data json.RawMessage) int32 {
+	if l := extractInt32(data, "textRange", "startLine"); l > 0 {
+		return l
+	}
+	return extractInt32Field(data, "line")
+}
+
+func issueEndLine(data json.RawMessage) int32 {
+	if extractInt32(data, "textRange", "startLine") > 0 {
+		return extractInt32(data, "textRange", "endLine")
+	}
+	return extractInt32Field(data, "line")
 }
 
 // extractImpactInputs parses an MQR "impacts" array (e.g. from
@@ -2072,8 +2093,16 @@ func loadExtractedQProfiles(e *Executor, serverURL, serverKey string) []scanrepo
 	return profiles
 }
 
-// buildSCProfileMap fetches quality profiles from SonarCloud and returns them
-// keyed by lower-cased language. Falls back to an empty map on error.
+// buildSCProfileMap fetches quality profiles from SonarCloud and returns one
+// per lower-cased language: the organization's default profile of the
+// language, or the first one listed when no default is reported. Falls back
+// to an empty map on error.
+//
+// The profile chosen here is the one the analysis report declares, and the
+// Compute Engine drops every imported issue whose rule that profile does not
+// activate. Taking the first profile listed (in name order) picked an
+// unrelated custom profile in organizations with several profiles per
+// language, and silently lost the issues of rules it does not activate.
 func buildSCProfileMap(ctx context.Context, e *Executor, orgKey string) map[string]scanreport.QProfileInfo {
 	profiles := make(map[string]scanreport.QProfileInfo)
 	if e.Cloud == nil || e.Cloud.QualityProfiles == nil {
@@ -2084,23 +2113,52 @@ func buildSCProfileMap(ctx context.Context, e *Executor, orgKey string) map[stri
 		e.Logger.Warn("failed to fetch SC profiles, falling back to extract profiles", "err", err)
 		return profiles
 	}
+	isDefault := make(map[string]bool)
 	for _, p := range scProfiles {
 		lang := strings.ToLower(p.Language)
-		if _, exists := profiles[lang]; exists {
+		if _, exists := profiles[lang]; exists && (isDefault[lang] || !p.IsDefault) {
 			continue
 		}
-		var rulesUpdated time.Time
-		if p.RulesUpdatedAt != "" {
-			rulesUpdated, _ = time.Parse(time.RFC3339, p.RulesUpdatedAt)
-		}
-		profiles[lang] = scanreport.QProfileInfo{
-			Key:            p.Key,
-			Name:           p.Name,
-			Language:       lang,
-			RulesUpdatedAt: rulesUpdated,
-		}
+		profiles[lang] = qProfileInfo(p.Key, p.Name, lang, p.RulesUpdatedAt)
+		isDefault[lang] = p.IsDefault
 	}
 	return profiles
+}
+
+// buildProjectSCProfileMap is buildSCProfileMap for one target project: the
+// profile the project uses for each language (its explicitly assigned
+// profile, or the organization default) wins over the organization-wide
+// choice. api/qualityprofiles/search with a project returns exactly those
+// profiles. On error the organization-wide map is used unchanged.
+func buildProjectSCProfileMap(ctx context.Context, e *Executor, orgKey, projectKey string) map[string]scanreport.QProfileInfo {
+	profiles := buildSCProfileMap(ctx, e, orgKey)
+	if e.Raw == nil || projectKey == "" {
+		return profiles
+	}
+	items, err := e.Raw.GetArray(ctx, "api/qualityprofiles/search", "profiles",
+		url.Values{"organization": {orgKey}, "project": {projectKey}})
+	if err != nil {
+		e.Logger.Warn("failed to fetch the project's quality profiles, using the organization defaults",
+			"project", projectKey, "err", err)
+		return profiles
+	}
+	for _, item := range items {
+		lang := strings.ToLower(extractField(item, "language"))
+		if lang == "" {
+			continue
+		}
+		profiles[lang] = qProfileInfo(extractField(item, "key"), extractField(item, "name"), lang,
+			extractField(item, "rulesUpdatedAt"))
+	}
+	return profiles
+}
+
+func qProfileInfo(key, name, lang, rulesUpdatedAt string) scanreport.QProfileInfo {
+	var rulesUpdated time.Time
+	if rulesUpdatedAt != "" {
+		rulesUpdated, _ = time.Parse(time.RFC3339, rulesUpdatedAt)
+	}
+	return scanreport.QProfileInfo{Key: key, Name: name, Language: lang, RulesUpdatedAt: rulesUpdated}
 }
 
 // buildProjectQProfiles returns the SC QProfileInfo values for each language
