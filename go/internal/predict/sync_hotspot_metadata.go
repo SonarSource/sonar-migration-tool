@@ -48,44 +48,7 @@ func synthesizeSyncHotspotMetadata(exportDir, runDir string, extractMapping stru
 	// Index (server_url, source key) → cloud_project_key.
 	cloudByProject := buildCloudByProject(projects)
 
-	// eligible/ack mirror the real-migrate hotspotSyncCategory split
-	// (#527): eligible hotspots would get a full state/comment sync,
-	// ACKNOWLEDGED ones are inventoried but never state-transitioned.
-	// Excluded hotspots (TO_REVIEW without a selecting user comment) are not counted.
-	type counts struct {
-		eligible int
-		ack      int
-	}
-	perProject := make(map[string]*counts, len(cloudByProject))
-
-	for _, item := range hotspotItems {
-		sourceKey := jsonStringField(item.Data, "project")
-		if sourceKey == "" {
-			sourceKey = jsonStringField(item.Data, "projectKey")
-		}
-		cloudKey := cloudByProject[projID{item.ServerURL, sourceKey}]
-		if cloudKey == "" {
-			continue
-		}
-		status := jsonStringField(item.Data, "status")
-		resolution := jsonStringField(item.Data, "resolution")
-		hasUserComment := jsonHasUserComment(item.Data)
-		eligible, acknowledged := migrate.HotspotSyncEligibility(status, resolution, hasUserComment, fastSync)
-		if !eligible && !acknowledged {
-			continue
-		}
-		c, ok := perProject[cloudKey]
-		if !ok {
-			c = &counts{}
-			perProject[cloudKey] = c
-		}
-		if acknowledged {
-			c.ack++
-		} else {
-			c.eligible++
-		}
-	}
-
+	perProject := countHotspotsPerProject(hotspotItems, cloudByProject, fastSync)
 	if len(perProject) == 0 {
 		return nil
 	}
@@ -94,6 +57,56 @@ func synthesizeSyncHotspotMetadata(exportDir, runDir string, extractMapping stru
 	if err != nil {
 		return err
 	}
+	return writeHotspotSyncRecords(w, perProject)
+}
+
+// hotspotSyncCounts mirrors the real-migrate hotspotSyncCategory split (#527):
+// eligible hotspots would get a full state/comment sync, ACKNOWLEDGED ones are
+// inventoried but never state-transitioned.
+type hotspotSyncCounts struct {
+	eligible int
+	ack      int
+}
+
+// countHotspotsPerProject tallies, per Cloud project key, the hotspots the real
+// migrate would select. Excluded hotspots (TO_REVIEW without a selecting user
+// comment) are not counted.
+func countHotspotsPerProject(items []structure.ExtractItem, cloudByProject map[projID]string, fastSync bool) map[string]*hotspotSyncCounts {
+	perProject := make(map[string]*hotspotSyncCounts, len(cloudByProject))
+	for _, item := range items {
+		sourceKey := jsonStringField(item.Data, "project")
+		if sourceKey == "" {
+			sourceKey = jsonStringField(item.Data, "projectKey")
+		}
+		cloudKey := cloudByProject[projID{item.ServerURL, sourceKey}]
+		if cloudKey == "" {
+			continue
+		}
+		eligible, acknowledged := migrate.HotspotSyncEligibility(
+			jsonStringField(item.Data, "status"),
+			jsonStringField(item.Data, "resolution"),
+			jsonHasUserComment(item.Data),
+			fastSync,
+		)
+		if !eligible && !acknowledged {
+			continue
+		}
+		c, ok := perProject[cloudKey]
+		if !ok {
+			c = &hotspotSyncCounts{}
+			perProject[cloudKey] = c
+		}
+		if acknowledged {
+			c.ack++
+		} else {
+			c.eligible++
+		}
+	}
+	return perProject
+}
+
+// writeHotspotSyncRecords emits one synthetic syncHotspotMetadata record per project.
+func writeHotspotSyncRecords(w *common.ChunkWriter, perProject map[string]*hotspotSyncCounts) error {
 	for cloudKey, c := range perProject {
 		rec := map[string]any{
 			"cloud_project_key":    cloudKey,
