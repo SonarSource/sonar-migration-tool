@@ -192,10 +192,10 @@ type MigrateConfig struct {
 	// DefaultUnsupportedLanguages.
 	UnsupportedLanguages string
 
-	// FastSync skips tagging and back-linking hotspots (and issues) that
-	// have zero user changes on the source — original state (TO_REVIEW /
-	// OPEN), no user comment, no custom tags (#527). Defaults to false:
-	// every hotspot is tagged and back-linked, the pre-#527 behavior.
+	// FastSync narrows the hotspot sync to the hotspots that are not
+	// TO_REVIEW (#527, #699). Off (the default), the sync also takes the
+	// TO_REVIEW hotspots that carry a user comment. A TO_REVIEW hotspot that
+	// is not selected is not visited at all: no lookup, no tag, no back-link.
 	FastSync bool
 
 	// ProjectKeyPattern is the template used to derive each target

@@ -92,9 +92,11 @@ hotspots and lands them on the target as ordinary issues, tagged `sqs-hotspot` �
 - Hotspot rule associations
 - Hotspot locations (file, line, text range)
 - Hotspot creation dates (preserved via changeset backdating)
-- The `sqs-hotspot` issue tag on every migrated hotspot, applied during metadata sync — the
-  migration tool's own marker for "this was a Security Hotspot on SonarQube Server", distinct from
-  SonarSource's `former-hotspot` tag, which marks the converted *rule* rather than the finding
+- The `sqs-hotspot` issue tag on every hotspot the metadata sync works on (see below), applied during
+  metadata sync — the migration tool's own marker for "this was a Security Hotspot on SonarQube
+  Server", distinct from SonarSource's `former-hotspot` tag, which marks the converted *rule* rather
+  than the finding. A `TO_REVIEW` hotspot the sync does not select (see below) is migrated as an
+  issue but carries no `sqs-hotspot` tag
 
 **What it deliberately does not set:**
 - No finding **type**, clean-code attribute or impact. The native `Issue` protobuf has no type field
@@ -184,8 +186,16 @@ WARN syncIssueMetadata: triaged source issues without a unique Cloud counterpart
 Equivalent to issue metadata sync but for security hotspots. Because SonarQube Cloud has had no
 hotspots since 2026-07-01, this phase matches each source hotspot to the **issue** it became on the
 target — via `/api/issues/search`, scoped server-side by rule, file and branch, then resolved by
-line — and triages that issue. It visits **every** source hotspot, not only the triaged ones,
-because the tag matters even for an untriaged `TO_REVIEW` hotspot.
+line — and triages that issue. It works on the hotspots that have a review to carry over (#699):
+
+- every hotspot that is **not `TO_REVIEW`** (`REVIEWED` with any resolution);
+- with `fast_sync` **off** (the default), also every `TO_REVIEW` hotspot that has a **user comment**.
+  Comments SonarQube wrote itself (no login) do not count;
+- with `fast_sync` **on**, no `TO_REVIEW` hotspot, even a commented one.
+
+A `TO_REVIEW` hotspot that is not selected is not visited at all: no lookup on the target, no tag, no
+back-link. A project with nothing selected finishes without waiting for Cloud indexing or fetching a
+single Cloud issue.
 
 **Review-status mapping** (source hotspot → target issue):
 
@@ -206,8 +216,9 @@ so this is a fidelity gain over the previous hotspot-to-hotspot sync.
 - **Hotspot review comments**: comments from the review workflow, posted on the migrated issue with
   original author attribution
 - **A back-link comment** to the original hotspot on the source server (its `security_hotspots` view)
-- **The `sqs-hotspot` tag**, plus the `metadata-synchronized` idempotency marker — appended to the
-  Cloud issue's existing tags rather than replacing them, via `/api/issues/set_tags`
+- **The `sqs-hotspot` tag** on every hotspot the sync works on, plus the `metadata-synchronized`
+  idempotency marker — appended to the Cloud issue's existing tags rather than replacing them, via
+  `/api/issues/set_tags`
 
 **Not migrated:** hotspot assignments. SonarQube Cloud exposes no hotspot-assign API and the
 migrated issue is not assigned either, so reviewers must be reassigned manually.

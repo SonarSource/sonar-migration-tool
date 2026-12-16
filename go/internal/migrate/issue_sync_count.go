@@ -26,8 +26,8 @@ const (
 // the same per-project selection the sync uses (hasManualChanges for issues;
 // cross-branch dedup for hotspots), so the count agrees with what the run does.
 //
-// With fast sync, a hotspot nobody has triaged is skipped without a call (see
-// hotspotCategoryExcluded), so only the eligible and acknowledged ones count.
+// A hotspot the sync does not select (see HotspotSyncEligibility) is not
+// visited at all, so only the eligible and acknowledged ones count.
 func issueSyncItemTotals(e *Executor) (issues, hotspots int) {
 	projects, err := readExtractItems(e, "getProjects")
 	if err != nil {
@@ -50,9 +50,8 @@ func issueSyncItemTotals(e *Executor) (issues, hotspots int) {
 }
 
 // hotspotSyncVisits is how many of one project's hotspots the sync will count
-// as work (#718): every deduplicated hotspot, or with fast sync only the ones
-// that are not left untouched. hotspotCountsAsWork is the per-item test the
-// sync loop applies, so the two cannot drift apart.
+// as work (#718, #699): the deduplicated ones it selects. hotspotCountsAsWork
+// is the per-item test the sync loop applies, so the two cannot drift apart.
 func hotspotSyncVisits(e *Executor, serverURL, serverKey string) int {
 	hotspots, err := loadMatchableHotspots(e, serverURL, serverKey)
 	if err != nil {
@@ -60,7 +59,7 @@ func hotspotSyncVisits(e *Executor, serverURL, serverKey string) int {
 	}
 	n := 0
 	for _, h := range dedupeActionableHotspots(hotspots) {
-		if hotspotCountsAsWork(e, classifyHotspotForSync(h)) {
+		if hotspotCountsAsWork(classifyHotspotForSync(h, e.FastSync)) {
 			n++
 		}
 	}
@@ -68,23 +67,21 @@ func hotspotSyncVisits(e *Executor, serverURL, serverKey string) int {
 }
 
 // hotspotCountsAsWork reports whether a hotspot of category cat is a unit of
-// work for the ETA: all of them, except that with fast sync an untriaged one
-// is skipped without any call.
-func hotspotCountsAsWork(e *Executor, cat hotspotSyncCategory) bool {
-	return !(e.FastSync && cat == hotspotCategoryExcluded)
+// work for the ETA: every one the sync selects, that is all but the excluded.
+func hotspotCountsAsWork(cat hotspotSyncCategory) bool {
+	return cat != hotspotCategoryExcluded
 }
 
 // countIssueSynced and countHotspotSynced retire one item from the sync work
-// the ETA counts, whatever its outcome (#718). Safe when nothing is registered;
-// countHotspotSynced ignores a hotspot that was never counted as work.
+// the ETA counts, whatever its outcome (#718). Safe when nothing is registered.
 func (e *Executor) countIssueSynced() {
 	if e.IssueSyncProgress != nil {
 		e.IssueSyncProgress.Increment()
 	}
 }
 
-func (e *Executor) countHotspotSynced(cat hotspotSyncCategory) {
-	if e.HotspotSyncProgress != nil && hotspotCountsAsWork(e, cat) {
+func (e *Executor) countHotspotSynced() {
+	if e.HotspotSyncProgress != nil {
 		e.HotspotSyncProgress.Increment()
 	}
 }
