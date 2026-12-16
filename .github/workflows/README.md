@@ -130,12 +130,12 @@ pattern. It is not used here, and the skip condition depends only on repository
 identity — never on anything a contributor can change from their branch.
 
 ## Go module resolution (Repox)
-Every job that runs `go test` / `go build` calls the local composite action
-`.github/actions/config-go` right after `actions/setup-go`. It reads read-only Repox
+Every job that runs `go test` / `go build` calls the shared action
+`SonarSource/ci-github-actions/config-go@v2` right after `actions/setup-go`. It reads read-only Repox
 credentials from Vault (OIDC) and exports `GOPROXY` so modules are resolved through Repox
-rather than the public Go proxy, as SonarSource's SDLC requires. It follows the pattern of
-`SonarSource/ci-github-actions` `config-npm` / `config-gradle`, which has no Go variant yet.
+rather than the public Go proxy, as SonarSource's SDLC requires.
 Fork pull requests cannot obtain an OIDC token, so `build.yml`'s test job skips the step there and
-uses the default proxy. The Repox repository key defaults to `sonarsource-go`
-(input `go-repository`). `go/Dockerfile` takes `GOPROXY` as a build arg and credentials as a
+uses the default proxy. The Repox repository key defaults to `sonarsource-go`. The step passes
+`repox-url: https://repox.jfrog.io` because self-hosted runners otherwise default to the Edge, whose Go repository
+serves only content already cached on SaaS. `go/Dockerfile` takes `GOPROXY` as a build arg and credentials as a
 BuildKit `netrc` secret.
