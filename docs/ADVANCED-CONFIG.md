@@ -104,7 +104,6 @@ Only `source.url` / `source.token` (for `extract`) and `target.url` / `target.to
 | `target.target_task` | `--target_task` | `null` | No | Stop migrate at a specific task (dependencies still run). |
 | `target.default_organization` | `--default_organization` | `null` | No | SonarQube Cloud org applied to every project when `organizations.csv` has no per-row mapping. Ignored (with a WARN) when any row carries a `sonarcloud_org_key` (#281). Also read by `structure` and `predictive-report` (#566). |
 | `target.project_key_pattern` | `--project_key_pattern` | `<ORGANIZATION_KEY>_<ORIGINAL_PROJECT_KEY>` | No | Template for target project keys (#138). See [Project key renaming strategy](#project-key-renaming-strategy). |
-| `target.skip_profiles` | `--skip_profiles` | `false` | No | Skip quality profile migration / provisioning. |
 | `target.exclude_branches` | `--exclude_branches` | `[]` | No | Glob patterns (Go `filepath.Match`) for non-main branches to skip. The main branch is never excluded. Repeatable on the CLI. |
 | `target.group_name_regexp` | `--group_name_regexp` | top-level | No | Override top-level `group_name_regexp` for migrate. Regexp pattern of user group names to migrate, implicitly anchored (`^...$`). Only groups that were actually extracted can be migrated. |
 | `target.branch_regexp` | `--branch_regexp` | top-level | No | Override top-level `branch_regexp` for migrate. Regexp pattern of branch names to migrate, implicitly anchored (`^...$`). Only branches that were actually extracted can be migrated. The main branch is always migrated regardless of match. |
@@ -192,7 +191,6 @@ The CLI flags `--skip_issue_sync` and `--skip_project_data_migration` on `migrat
 | `target_task` | | Stop migrate at a specific task. |
 | `default_organization` | | SonarCloud org applied to every project when `organizations.csv` has no per-row mapping. Ignored (with a WARN) when any row already carries a `sonarcloud_org_key`. CLI `--default_organization` wins. Also read by `structure` and `predictive-report` (#566). |
 | `project_key_pattern` | | Template for target project keys, built from `<ORIGINAL_PROJECT_KEY>` and `<ORGANIZATION_KEY>`. Default `<ORGANIZATION_KEY>_<ORIGINAL_PROJECT_KEY>`. CLI `--project_key_pattern` wins. See [Project key renaming strategy](#project-key-renaming-strategy). |
-| `skip_profiles` | | Skip quality profile migration. |
 | `exclude_branches` | | Array of glob patterns (Go `filepath.Match` syntax) for non-main branches to skip during project data import. The main branch is never excluded regardless of patterns. Example: `["feature/*", "release/*"]`. |
 | `branch_regexp` | | Override top-level default. Regexp pattern of branch names to migrate, implicitly anchored (`^...$`). Only branches that were actually extracted can be migrated. The main branch is always migrated regardless of match. |
 | `branch_analyzed_after` | | Override the top-level `branch_analyzed_after` for migrate only (`YYYY-MM-DD`). An explicit empty string here clears any top-level value, so migrate sees every branch even if `extract` was filtered. On `transfer`, the single `--branch_analyzed_after` CLI flag sets `source.branch_analyzed_after` and `target.branch_analyzed_after` identically — unlike `--concurrency`/`--timeout`, there is no fallback from one side to the other, so giving the two phases genuinely different cutoffs requires the config file. See [Top-level fields](#top-level-fields). Issue #583. |
@@ -331,7 +329,6 @@ sonar-migration-tool migrate --target_token <token> --enterprise_key <key> [flag
 | `--edition <name>` | SonarQube Cloud license edition. |
 | `--run_id <id>` | Resume a failed migration. |
 | `--target_task <task>` | Run a specific migration task (with its dependencies). |
-| `--skip_profiles` | Skip quality profile migration / provisioning. |
 | `--skip_issue_sync` | Skip the final per-issue / per-hotspot metadata sync (#299). One-way: setting this on the CLI forces the sync off, overriding the `skip_issue_sync` config field. |
 | `--skip_project_data_migration` | Skip the entire project-data migration: `importProjectData` plus the trailing sync pair. Implies `--skip_issue_sync`. One-way override of the `skip_project_data_migration` config field. Issue #303. |
 | `--exclude_branches <pattern>` | Glob pattern for non-main branches to skip during project data import. Repeatable. Main branch is never excluded. |

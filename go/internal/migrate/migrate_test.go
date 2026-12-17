@@ -87,7 +87,7 @@ func TestRegisterAllCountsAndDependencies(t *testing.T) {
 func TestMigrateTargetTasks(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
 
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
 	// Should exclude get*, delete*, reset* tasks.
 	for _, name := range targets {
 		if name[:3] == "get" || name[:6] == "delete" || name[:5] == "reset" {
@@ -101,7 +101,7 @@ func TestMigrateTargetTasks(t *testing.T) {
 
 func TestMigrateTargetTasksSingle(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
-	targets := MigrateTargetTasks(reg, "createProjects", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
+	targets := MigrateTargetTasks(reg, "createProjects", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
 	if len(targets) != 1 || targets[0] != "createProjects" {
 		t.Errorf("expected [createProjects], got %v", targets)
 	}
@@ -114,7 +114,7 @@ func TestMigrateTargetTasksExplicitList(t *testing.T) {
 	// resolved later by ResolveDependencies). This is how the transfer
 	// command requests a project-scoped migration.
 	explicit := []string{"setProjectGates", "importProjectData", "syncIssueMetadata"}
-	targets := MigrateTargetTasks(reg, "createProjects", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, explicit, nil)
+	targets := MigrateTargetTasks(reg, "createProjects", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, explicit, nil)
 	if len(targets) != len(explicit) {
 		t.Fatalf("expected %d explicit targets, got %v", len(explicit), targets)
 	}
@@ -134,14 +134,18 @@ func TestMigrateTargetTasksExplicitList(t *testing.T) {
 	}
 }
 
-func TestMigrateTargetTasksSkipProfiles(t *testing.T) {
+// skip_profiles is deprecated and ignored (#399): profile tasks are always planned.
+func TestMigrateTargetTasksKeepsProfileTasks(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: true, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{}, nil, nil)
+	found := false
 	for _, name := range targets {
-		if name == "createProfiles" || name == "setProfileParent" || name == "restoreProfiles" ||
-			name == "setDefaultProfiles" || name == "setProjectProfiles" || name == "setProfileGroupPermissions" {
-			t.Errorf("expected profile task %q to be skipped", name)
+		if name == "createProfiles" {
+			found = true
 		}
+	}
+	if !found {
+		t.Error("expected createProfiles to be planned")
 	}
 }
 
@@ -151,7 +155,7 @@ func TestMigrateTargetTasksSkipProfiles(t *testing.T) {
 // touch-up. #299.
 func TestMigrateTargetTasksSkipIssueSync(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: true /*includeProjectData*/, SkipIssueSync: true /*skipIssueSync*/, SkipProjectDataMigration: false /*skipProjectDataMigration*/}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: true /*includeProjectData*/, SkipIssueSync: true /*skipIssueSync*/, SkipProjectDataMigration: false /*skipProjectDataMigration*/}, nil, nil)
 
 	var sawImport, sawIssue, sawHotspot bool
 	for _, name := range targets {
@@ -180,7 +184,7 @@ func TestMigrateTargetTasksSkipIssueSync(t *testing.T) {
 // The flag must not accidentally let them through.
 func TestMigrateTargetTasksSkipIssueSyncWithoutProjectData(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: true, SkipProjectDataMigration: false}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: true, SkipProjectDataMigration: false}, nil, nil)
 	for _, name := range targets {
 		if name == "syncIssueMetadata" || name == "syncHotspotMetadata" {
 			t.Errorf("project-data-gated task %q must stay excluded when project data is off", name)
@@ -200,7 +204,7 @@ func TestMigrateTargetTasksWithObjectsFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseObjects: %v", err)
 	}
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
 
 	want := map[string]bool{"setGlobalSettings": true, "setGlobalWebhooks": true, "setGlobalNewCodePeriod": true}
 	got := make(map[string]bool, len(targets))
@@ -221,14 +225,14 @@ func TestMigrateTargetTasksWithObjectsFilter(t *testing.T) {
 
 	// An explicit targetTask override always wins — objects filtering
 	// does not apply (matches the documented precedence).
-	single := MigrateTargetTasks(reg, "createProjects", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
+	single := MigrateTargetTasks(reg, "createProjects", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
 	if len(single) != 1 || single[0] != "createProjects" {
 		t.Errorf("expected explicit targetTask override to win over objects filter, got %v", single)
 	}
 
 	// An explicit targetTasks list override also wins over objects filtering.
 	explicit := []string{"createProjects"}
-	explicitOut := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, explicit, objects)
+	explicitOut := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, explicit, objects)
 	if len(explicitOut) != 1 || explicitOut[0] != "createProjects" {
 		t.Errorf("expected explicit targetTasks override to win over objects filter, got %v", explicitOut)
 	}
@@ -304,7 +308,7 @@ func TestPlanPhasesObjectsSettingsOnlyNeverSchedulesCreateProjects(t *testing.T)
 	if err != nil {
 		t.Fatalf("ParseObjects: %v", err)
 	}
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
 	taskSet := ResolveDependenciesExcluding(targets, reg, excludedMigrateTasks(objects))
 	if taskSet == nil {
 		t.Fatal("cannot resolve dependencies")
@@ -399,7 +403,7 @@ func assertValidPlanForCategories(t *testing.T, reg map[string]*TaskDef, label s
 	if err != nil {
 		t.Fatalf("ParseObjects(%s): %v", label, err)
 	}
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: true, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: true, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, objects)
 	excluded := excludedMigrateTasks(objects)
 	taskSet := ResolveDependenciesExcluding(targets, reg, excluded)
 	if taskSet == nil {
@@ -414,7 +418,7 @@ func assertValidPlanForCategories(t *testing.T, reg map[string]*TaskDef, label s
 func TestPlanPhasesNoCycles(t *testing.T) {
 	all := RegisterAll()
 	reg := BuildMigrateRegistry(all)
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: false, SkipIssueSync: false, SkipProjectDataMigration: false}, nil, nil)
 	taskSet := ResolveDependencies(targets, reg)
 	if taskSet == nil {
 		t.Fatal("cannot resolve dependencies")
@@ -646,7 +650,7 @@ func TestExtractAnyStr(t *testing.T) {
 // with the two trailing sync tasks. #303.
 func TestMigrateTargetTasksSkipProjectDataMigration(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: true /*includeProjectData*/, SkipIssueSync: false /*skipIssueSync*/, SkipProjectDataMigration: true /*skipProjectDataMigration*/}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: true /*includeProjectData*/, SkipIssueSync: false /*skipIssueSync*/, SkipProjectDataMigration: true /*skipProjectDataMigration*/}, nil, nil)
 	for _, name := range targets {
 		switch name {
 		case "importProjectData", "syncIssueMetadata", "syncHotspotMetadata":
@@ -660,7 +664,7 @@ func TestMigrateTargetTasksSkipProjectDataMigration(t *testing.T) {
 // accidentally always exclude.
 func TestMigrateTargetTasksProjectDataMigrationEnabledByDefault(t *testing.T) {
 	reg := BuildMigrateRegistry(RegisterAll())
-	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: true /*includeProjectData*/, SkipIssueSync: false /*skipIssueSync*/, SkipProjectDataMigration: false /*skipProjectDataMigration*/}, nil, nil)
+	targets := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: true /*includeProjectData*/, SkipIssueSync: false /*skipIssueSync*/, SkipProjectDataMigration: false /*skipProjectDataMigration*/}, nil, nil)
 	got := map[string]bool{}
 	for _, name := range targets {
 		got[name] = true
@@ -683,7 +687,7 @@ func TestMigrateTargetTasksExplicitListHonorsSkipProjectDataMigration(t *testing
 		"syncIssueMetadata",
 		"syncHotspotMetadata",
 	}
-	got := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: true, SkipIssueSync: false, SkipProjectDataMigration: true /*skipProjectDataMigration*/}, explicit, nil)
+	got := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: true, SkipIssueSync: false, SkipProjectDataMigration: true /*skipProjectDataMigration*/}, explicit, nil)
 	// setProjectGates is kept; the three project-data tasks are dropped.
 	if len(got) != 1 || got[0] != "setProjectGates" {
 		t.Errorf("expected only setProjectGates to survive, got %v", got)
@@ -700,7 +704,7 @@ func TestMigrateTargetTasksExplicitListHonorsSkipIssueSync(t *testing.T) {
 		"syncIssueMetadata",
 		"syncHotspotMetadata",
 	}
-	got := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{SkipProfiles: false, IncludeProjectData: true, SkipIssueSync: true /*skipIssueSync*/, SkipProjectDataMigration: false}, explicit, nil)
+	got := MigrateTargetTasks(reg, "", MigrateTargetTasksFlags{IncludeProjectData: true, SkipIssueSync: true /*skipIssueSync*/, SkipProjectDataMigration: false}, explicit, nil)
 	want := map[string]bool{"setProjectGates": true, "importProjectData": true}
 	if len(got) != len(want) {
 		t.Fatalf("expected %d tasks, got %v", len(want), got)
