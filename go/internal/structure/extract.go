@@ -431,7 +431,8 @@ func portfolioSupersessions(directory string, ids []string, key string) []supers
 
 // groupSupersessions computes, for each extract of ids, the groups a later
 // extract of the set re-extracted for the task (#669). Group IDs are read
-// from getGroups, which lists groups even when they have no users. For
+// from getGroups, which lists groups even when they have no users, or, for
+// the group inventory, from the slice's own getGroupInventory (#739). For
 // getUserGroups, sonar-users is re-extracted only when the slice's group
 // regexp includes it. A later extract that did not run the task superseded
 // nothing.
@@ -454,7 +455,14 @@ func groupSupersessions(directory string, ids []string, key string) []supersessi
 		// getGroups lists every group the slice fetched, members or not. But a
 		// group slice may include sonar-users in getGroups without listing its
 		// members, so only supersede those memberships when the regexp matched.
-		_, _ = eachTaskDirRecord(filepath.Join(directory, ids[i], "getGroups"), func(r json.RawMessage) bool {
+		// getGroups only holds groups with a permission, so the group
+		// inventory (#739) is superseded by the slice's own inventory, which
+		// lists every group the slice re-extracted.
+		source := "getGroups"
+		if key == extract.GroupInventoryTask {
+			source = key
+		}
+		_, _ = eachTaskDirRecord(filepath.Join(directory, ids[i], source), func(r json.RawMessage) bool {
 			if key == "getUserGroups" && !supersedesSonarUsers && recordGroupName(r) == "sonar-users" {
 				return true
 			}

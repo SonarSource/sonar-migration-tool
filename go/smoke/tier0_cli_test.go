@@ -78,7 +78,7 @@ var commandFlags = map[string][]string{
 		"--api_max_rate_per_min", "--branch_analyzed_after", "--branch_regexp",
 		"--concurrency", "--config", "--default_organization", "--edition",
 		"--enterprise_key", "--exclude_branches", "--export_directory",
-		"--fast_sync", "--group_name_regexp", "--migrate_history", "--objects",
+		"--fast_sync", "--force", "--group_name_regexp", "--migrate_history", "--objects",
 		"--permission_template_regexp", "--portfolio_key_regexp",
 		"--portfolio_name_regexp", "--project_data_build_concurrency",
 		"--project_key_regexp", "--project_key_pattern", "--pt_regexp",
@@ -430,6 +430,14 @@ func TestTier0_ExitCodeMatrix(t *testing.T) {
 			args:         []string{"extract", "--config", cfg, "--export_directory", exportDir, "--portfolio_name_regexp", "["},
 			wantExit:     1,
 			wantContains: `invalid portfolio name regexp pattern "["`,
+		},
+		{
+			// #739: --force needs an explicit --objects selection; the
+			// scratch config sets no "objects".
+			name:         "migrate_with_force_without_objects",
+			args:         []string{"migrate", "--config", cfg, "--export_directory", exportDir, "--force"},
+			wantExit:     1,
+			wantContains: "--force requires an explicit --objects selection",
 		},
 		{
 			name:         "migrate_with_both_portfolio_regexps",

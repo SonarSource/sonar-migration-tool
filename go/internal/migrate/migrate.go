@@ -259,6 +259,13 @@ type MigrateConfig struct {
 	// (#665).
 	PermissionTemplateRegexp string
 
+	// Force adds, for each selected --objects category it supports (see
+	// ForceSupportedObjects), the objects of the extract that the mapping
+	// CSVs leave out because nothing uses them (#739). It needs an explicit
+	// Objects selection (ValidateForce). It only adds objects: an object
+	// that already exists on the target is looked up, never overwritten.
+	Force bool
+
 	// ProgressCallback, when set, is invoked with the same run-wide
 	// percent/ETA snapshot as the #520 log line, on every tick and once
 	// more at completion. Nil for CLI callers (go/cmd/migrate.go); the
@@ -444,6 +451,9 @@ type Executor struct {
 	// PermissionTemplateRe is the compiled form of
 	// MigrateConfig.PermissionTemplateRegexp, or nil when unset. #665.
 	PermissionTemplateRe *regexp.Regexp
+	// Force — see MigrateConfig.Force (#739). Applied where groups.csv and
+	// templates.csv are loaded (forcedMappingRows).
+	Force bool
 	// MigrateHistory — see MigrateConfig.MigrateHistory (#554).
 	MigrateHistory bool
 	// UseSLBForReferenceBranchNewCode — see MigrateConfig.UseSLBForReferenceBranchNewCode (#655).
@@ -548,6 +558,11 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 			return "", fmt.Errorf("invalid permission template regexp pattern %q: %w", cfg.PermissionTemplateRegexp, err)
 		}
 		ptRe = re
+	}
+	// #739: check --force defensively too; a config built outside
+	// cmd/migrate.go may set Force without an Objects selection.
+	if _, err := ValidateForce(cfg.Force, cfg.Objects); err != nil {
+		return "", err
 	}
 	// #583: parse --branch_analyzed_after defensively even though
 	// cmd/migrate.go and cmd/transfer.go already validate it at
@@ -657,6 +672,7 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 		PortfolioFilter:                 portfolioFilter,
 		GroupRe:                         groupRe,
 		PermissionTemplateRe:            ptRe,
+		Force:                           cfg.Force,
 		MigrateHistory:                  cfg.MigrateHistory,
 		UseSLBForReferenceBranchNewCode: cfg.UseSLBForReferenceBranchNewCode,
 		BranchAnalyzedAfter:             branchAnalyzedAfter,
