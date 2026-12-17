@@ -1512,3 +1512,41 @@ func TestBuildBranchMapMatchesMigrateSelection(t *testing.T) {
 		t.Errorf("kept %v, want %v", got, want)
 	}
 }
+
+// TestBuildBranchMapLogsCapAndForcedMain: with a logger, buildBranchMap says
+// when the cap dropped branches and when --branch_analyzed_after had to force
+// the main branch back in, so a user can see why branches were skipped.
+func TestBuildBranchMapLogsCapAndForcedMain(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	others := make([]string, 0, 12)
+	for i := 1; i <= 12; i++ {
+		others = append(others, fmt.Sprintf("feature-%02d", i)) // all dated Feb 2024
+	}
+	// The cutoff sits after main's January analysis: main fails the filter and
+	// is force-included; the 12 features pass and the cap then drops 3.
+	cutoff := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
+	got := buildBranchMap(branchRecords("p", "main", others...), &cutoff, nil, logger)["p"]
+
+	if len(got) != common.MaxBranchesPerProject || !slices.Contains(got, "main") {
+		t.Fatalf("want %d branches including the forced main, got %v", common.MaxBranchesPerProject, got)
+	}
+	out := buf.String()
+	for _, want := range []string{common.ForcedMainBranchLogMessage, "branch cap", "dropped=3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestBuildBranchMapMainListedLast: the API does not guarantee main comes
+// first, so the main branch must still sort ahead of the others and survive the cap.
+func TestBuildBranchMapMainListedLast(t *testing.T) {
+	recs := branchRecords("p", "main", "a", "b")
+	recs[0], recs[2] = recs[2], recs[0] // main now last
+	got := buildBranchMap(recs, nil, nil, nil)["p"]
+	if len(got) != 3 || got[0] != "main" {
+		t.Errorf("main must be first and all 3 kept, got %v", got)
+	}
+}
