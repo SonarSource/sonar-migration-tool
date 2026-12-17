@@ -4,6 +4,7 @@
 
 ## Enhancements
 
+- **`reset` offers every organization a previous migration wrote to, even after `sync-issues` runs for several `--default_organization` values.** Each `sync-issues` run regenerates `organizations.csv` and `projects.csv`, so `reset` — which listed organizations from those two files only — saw just the last organization synced. It now also offers every organization recorded in earlier migrate runs. ([#706](https://github.com/SonarSource/sonar-migration-tool/issues/706))
 - **`--skip_profiles` is deprecated and ignored.** Quality profiles are now created sequentially during `migrate`, which removes the concurrency problem the option was designed to avoid, so profile migration can no longer be skipped. **Behavior change:** a `migrate` run that used `--skip_profiles` (or `"skip_profiles": true` in the config file) to leave the target's quality profiles alone now creates, restores and assigns them. The flag and the config field are still accepted so existing scripts and config files keep working, but they have no effect: the flag no longer appears in `migrate -h`, and using either one, whatever its value (`true` or `false`), logs a `WARN` asking you to remove it. ([#399](https://github.com/SonarSource/sonar-migration-tool/issues/399))
 
 # v1.3 - Unreleased

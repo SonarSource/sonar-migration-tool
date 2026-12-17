@@ -312,7 +312,9 @@ func confirmResetOrgsInteractive(known map[string]bool, in io.Reader, out io.Wri
 // per-project override honoured in projects.csv (#612). The overrides have
 // to be included or a migration that dispatched projects across extra
 // organizations could not be undone: reset would offer only the
-// organizations.csv ones and silently leave the rest behind. Widening the
+// organizations.csv ones and silently leave the rest behind. The same goes
+// for every organization an earlier migrate run created projects in (#706),
+// because a sync-issues run rewrites both CSVs and forgets the others. Widening the
 // candidate list is safe because nothing here deletes anything — the list
 // still goes through --organization narrowing and the confirmation prompt
 // before a single project is touched.
@@ -343,6 +345,16 @@ func loadResetTargetOrgs(exportDir string) ([]string, error) {
 		// back; a refused one yields "" and is skipped.
 		org, _ := structure.ResolveProjectOrg(r, "")
 		add(org)
+	}
+
+	// #706: organizations.csv and projects.csv are regenerated, and their
+	// mapping rewritten, by every sync-issues run, so after a loop over
+	// several --default_organization values they name only the last one.
+	// Every prior migrate run recorded the organizations it created
+	// projects in; offering them keeps earlier organizations resettable.
+	counts, _ := migrate.MigrateCreatedProjectCounts(exportDir)
+	for k := range counts {
+		add(k)
 	}
 
 	out := make([]string, 0, len(seen))
