@@ -562,6 +562,11 @@ func loadCSVToJSONL(e *Executor, taskName, csvFilename string) error {
 	// empty-portfolio set all see only the slice.
 	filterPortfolios := csvFilename == "portfolios.csv" && e.PortfolioFilter.Active()
 
+	// #739: --force adds the extracted objects the CSV leaves out. They are
+	// added here, where the CSV becomes the task input, so every downstream
+	// task treats them like any other row.
+	rows = append(rows, e.forcedMappingRows(csvFilename, rows, orgLookup)...)
+
 	items := make([]json.RawMessage, 0, len(rows))
 	for _, row := range rows {
 		if filterPortfolios {

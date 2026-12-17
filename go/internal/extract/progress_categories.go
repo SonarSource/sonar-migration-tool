@@ -103,7 +103,7 @@ func IsPortfolioScopedTask(name string) bool {
 // older records instead of keeping only the newest slice's (#669).
 func IsGroupScopedTask(name string) bool {
 	switch name {
-	case "getGroups", "getUserGroups":
+	case "getGroups", "getUserGroups", GroupInventoryTask:
 		return true
 	}
 	return false

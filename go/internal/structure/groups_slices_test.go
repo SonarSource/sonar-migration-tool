@@ -183,3 +183,30 @@ func TestMapGroups_CumulativeAcrossSlices(t *testing.T) {
 		t.Errorf("groups = %v, want %v", got, want)
 	}
 }
+
+// #739: group inventory slices accumulate like getGroups. A group without
+// permissions is in no slice's getGroups, so the inventory is superseded by
+// the later slice's own inventory.
+func TestExtractItemsMergesGroupInventorySlices(t *testing.T) {
+	root := t.TempDir()
+	for _, id := range []string{runA, runB} {
+		writeTestJSON(t, filepath.Join(root, id, "extract.json"),
+			map[string]any{"url": streamTestURL, "partial": true})
+	}
+	portfolioRecords(root, runA, "getGroupInventory", `{"id":"g1","name":"a","v":1}`, `{"id":"g2","name":"b","v":1}`)
+	portfolioRecords(root, runB, "getGroupInventory", `{"id":"g2","name":"b","v":2}`, `{"id":"g3","name":"c","v":2}`)
+	// Neither slice wrote getGroups: none of these groups holds a permission.
+
+	mapping, err := GetUniqueExtracts(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for it := range ExtractItems(root, mapping, "getGroupInventory") {
+		got = append(got, string(it.Data))
+	}
+	want := []string{`{"id":"g1","name":"a","v":1}`, `{"id":"g2","name":"b","v":2}`, `{"id":"g3","name":"c","v":2}`}
+	if !slices.Equal(got, want) {
+		t.Errorf("getGroupInventory = %v, want %v", got, want)
+	}
+}

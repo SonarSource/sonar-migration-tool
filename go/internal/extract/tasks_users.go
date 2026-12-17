@@ -82,7 +82,34 @@ func userTasks() []TaskDef {
 				}, map[string]any{"serverUrl": e.ServerURL}, keepGroupByRegexp)
 			},
 		},
+		{
+			Name:     GroupInventoryTask,
+			Editions: AllEditions,
+			Run:      runGetGroupInventory,
+		},
 	}
+}
+
+// GroupInventoryTask lists every user group of the server, whether or not it
+// holds a permission (#739). getGroups reads api/permissions/groups, which
+// only returns groups that hold at least one permission, so a group nothing
+// references is missing from it. migrate --force reads this inventory to
+// recover such groups.
+const GroupInventoryTask = "getGroupInventory"
+
+// runGetGroupInventory writes GroupInventoryTask. A server that refuses the
+// endpoint (403/404) only loses the inventory, so a WARN is logged and the
+// extract goes on rather than failing.
+func runGetGroupInventory(ctx context.Context, e *Executor) error {
+	err := fetchAndWritePaginatedFiltered(ctx, e, GroupInventoryTask, PaginatedOpts{
+		Path: "api/user_groups/search", ResultKey: "groups", MaxPageSize: 100,
+	}, map[string]any{"serverUrl": e.ServerURL}, keepGroupByRegexp)
+	if err != nil && isNonFatalHTTPErr(err) {
+		e.Logger.Warn(GroupInventoryTask+": the server refused the group list; migrate --force cannot recover groups without permissions from this extract",
+			"err", err)
+		return nil
+	}
+	return err
 }
 
 // keepGroupByRegexp decides whether a raw "api/permissions/groups" item

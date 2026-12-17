@@ -91,6 +91,14 @@ sonar-migration-tool migrate --config config.json --objects groups --group_name_
 
 Each tranche also sets the organization-level permissions of the groups it creates. The built-in `Anyone` and `sonar-users` groups are always in scope.
 
+`groups.csv` only lists groups that hold a global permission or that a mapped project, permission template or quality profile refers to. To also create the groups nothing references, add `--force`, with the same `--group_name_regexp` slices:
+
+```bash
+sonar-migration-tool migrate --config config.json --objects groups --group_name_regexp '[a-f].*' --force
+```
+
+Forced groups get no permissions and no members. `--force` needs `organizations.csv` to map every organization to a single SonarQube Cloud organization (or `--default_organization`), otherwise a `WARN` lists the groups and nothing is created. It also needs an extract made by this version: with an older one, re-run `extract --objects groups` (with the same `--group_name_regexp` if you slice) first.
+
 If a later step's extract makes `groups.csv` reference a group in an organization where step 1 did not create it (for example when you skipped step 0's full extract), that step creates it: a `pt`, `projects` or `quality_profiles` run creates the `groups.csv` groups missing from the target organization before granting their permissions, and leaves the existing ones untouched.
 
 ---
@@ -124,6 +132,8 @@ sonar-migration-tool migrate --config config.json --objects pt --pt_regexp '[N-Z
 ```
 
 Step 0 already extracted every template, so this step needs no extract. Each tranche creates the matching templates and grants their group and user permissions. A template is made the default in the tranche that includes it, so once every template is covered, every default is set.
+
+`templates.csv` leaves out a template whose project key pattern matches no mapped project. Add `--force` (`--objects pt --force`, with the same `--pt_regexp` slices) to create those too; a forced template is never made a default, and its groups must already exist (create unreferenced ones with `--objects groups --force`).
 
 If a group a template refers to is not in the target organization (its step 1 tranche was skipped or failed), the run logs a `WARN` naming the group and counts a failure. `migration_summary.pdf` then shows the template as a partial migration and names the group. Migrate that group with its step 1 tranche, then rerun the template tranche.
 
