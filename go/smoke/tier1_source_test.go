@@ -147,6 +147,15 @@ func TestTier1_SourcePipeline(t *testing.T) {
 		if fileExists(filepath.Join(runDir, ".done", "getProjectSettings")) {
 			t.Errorf("a groups-only extract must not extract project settings (getProjectSettings ran under %q)", runDir)
 		}
+		// #739: the groups category lists every group, with or without
+		// permissions, for migrate --force. Every server has at least
+		// sonar-users, so the inventory is never empty.
+		if !fileExists(filepath.Join(runDir, ".done", "getGroupInventory")) {
+			t.Errorf("expected a done marker for getGroupInventory under %q", filepath.Join(runDir, ".done"))
+		}
+		if !fileExists(filepath.Join(runDir, "getGroupInventory")) {
+			t.Errorf("expected getGroupInventory output under %q", runDir)
+		}
 		assertCSVColumns(t, groupsDir, "organizations.csv", "sonarcloud_org_key")
 		assertCSV(t, groupsDir, "projects.csv")
 

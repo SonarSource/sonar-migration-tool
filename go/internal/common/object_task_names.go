@@ -147,7 +147,9 @@ var objectCategoryTaskNames = map[string]struct {
 		Migrate: []string{"createPortfolios", "setPortfolioProjects", "configurePortfolios"},
 	},
 	ObjectGroups: {
-		Extract: []string{"getGroups", "getUserGroups"},
+		// getGroupInventory lists every group, with or without permissions,
+		// for migrate --force (#739).
+		Extract: []string{"getGroups", "getUserGroups", "getGroupInventory"},
 		Migrate: []string{"createGroups", "setOrgGroupPermissions"},
 	},
 	// ObjectLicenseProfiles: no task exists on either side yet.

@@ -33,6 +33,7 @@ func newMigrateTestCmd() *cobra.Command {
 	f.String("default_organization", "", "")
 	f.String("project_key_pattern", "", "")
 	f.String("objects", "", "")
+	f.Bool(flagForce, false, "")
 	f.String(flagProjectKey, "", "")
 	f.String(flagProjectKeyRegexp, "", "")
 	registerPortfolioFlags(cmd, "migrate")

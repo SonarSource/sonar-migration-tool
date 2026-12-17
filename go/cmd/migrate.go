@@ -17,6 +17,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// flagForce is migrate's --force (#739).
+const flagForce = "force"
+
 var migrateCmd = &cobra.Command{
 	Use:   "migrate",
 	Short: "Migrate configurations to SonarQube Cloud",
@@ -94,6 +97,7 @@ func init() {
 	f.String(flagGroupNameRegexp, "", "Regexp pattern of user group names to migrate, applied on top of whatever the extract phase already limited getGroups to, to migrate groups in slices. Always compiled as a full-match regex implicitly anchored with ^ and $. Empty means every extracted group is migrated (default). #669.")
 	f.String(flagBranchRegexp, "", "Regexp pattern of branch names to migrate, applied on top of whatever the extract phase already limited getBranches to. Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"(main|master)\" matches only branches literally named main or master. The project's main branch is always migrated regardless of match. Empty means every extracted branch is migrated (default). #582.")
 	f.String("objects", "", "Comma-separated list of object categories to migrate: "+strings.Join(common.AllObjects, ", ")+" (aliases: qp, qg, pt, lp). Omit to migrate everything (default). #536")
+	f.Bool(flagForce, false, "Also migrate the objects of the selected --objects categories that the mapping CSVs leave out because nothing uses them, e.g. groups with no permission. Requires --objects; supported: "+strings.Join(migrate.ForceSupportedObjects, ", ")+". Adds objects only: it never overwrites an existing object, grants no permission or membership, and skips an object with no single destination organization. #739")
 	registerProjectKeyFlags(f, "Regexp pattern of source project keys to migrate (only applies when the projects category is selected via --objects). Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"BANKING_.+\" matches every key starting with BANKING_, not just a key containing that substring. A plain key like \"my-project\" matches only itself. #536, #592")
 	f.Int(flagMaxIssueComments, 0, fmt.Sprintf("Max most-recent source comments replayed onto each migrated issue/hotspot (default %d, max %d) — reduces SonarQube Cloud API pressure on long comment threads (#571).", migrate.DefaultMaxIssueComments, migrate.MaxAllowedIssueComments))
 	registerPermissionTemplateFlags(f, "Regexp pattern of permission template names to migrate (only applies when the permission_templates category is selected), to migrate templates in slices. Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"Team-A.*\" matches every template whose name starts with Team-A. Empty means every extracted template is migrated (default). #665.")
@@ -208,6 +212,17 @@ func buildMigrateConfig(cmd *cobra.Command, args []string) (migrate.MigrateConfi
 		return cfg, err
 	}
 	warnIfLicenseProfilesSelected(cfg.Objects)
+	// #739 — --force needs an explicit --objects selection (CLI or config
+	// file "objects"). It is CLI-only: forcing must be asked for per run.
+	applyFlagBool(cmd, flagForce, &cfg.Force)
+	unforced, err := migrate.ValidateForce(cfg.Force, cfg.Objects)
+	if err != nil {
+		return cfg, err
+	}
+	if len(unforced) > 0 {
+		slog.Warn("--force has no effect yet on some selected --objects categories; they migrate as without --force",
+			"objects", strings.Join(unforced, ","), "supported", strings.Join(migrate.ForceSupportedObjects, ","))
+	}
 	if err := applyMigrateProjectKeyFlag(cmd, &cfg); err != nil {
 		return cfg, err
 	}
