@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-pdf/fpdf"
 	"github.com/sonar-solutions/sonar-migration-tool/internal/migrate"
+	"github.com/sonar-solutions/sonar-migration-tool/internal/version"
 )
 
 // sectionsSortedByName lists section names whose unified table should be
@@ -35,9 +36,12 @@ var sectionsSortedByName = map[string]bool{
 // unchanged — they convey outcome semantics, not branding.
 var (
 	// Sonar brand palette (issue #167).
-	colorSonarBlue      = [3]int{0x12, 0x6e, 0xd3} // #126ed3 — primary brand, table & summary headers
-	colorSonarLightBlue = [3]int{0xb7, 0xd3, 0xf2} // #b7d3f2 — title banner + footer band
-	colorSonarGrey      = [3]int{0x9e, 0x9e, 0x9e} // #9e9e9e — table cell borders
+	colorSonarBlue   = [3]int{0x12, 0x6e, 0xd3} // #126ed3 — primary brand, table & summary headers
+	colorSonarPageBg = [3]int{0xf4, 0xf6, 0xf8} // #f4f6f8 — page background (#734 re-skin)
+	colorSonarInk    = [3]int{0x0a, 0x0a, 0x0a} // #0a0a0a — body / heading text
+	colorSonarRed    = [3]int{0xd3, 0x12, 0x1d} // #d3121d — Sonar logo red, emphasis accent
+	colorSonarRule   = [3]int{0xd8, 0xdc, 0xe3} // #d8dce3 — header / footer divider lines
+	colorSonarGrey   = [3]int{0x9e, 0x9e, 0x9e} // #9e9e9e — table cell borders
 
 	// Aliases retained for compatibility with existing rendering code.
 	// Anything currently using colorDarkBlue / colorMedBlue picks up
@@ -46,7 +50,7 @@ var (
 	colorMedBlue   = colorSonarBlue
 	colorLightGray = [3]int{245, 245, 245}
 	colorWhite     = [3]int{255, 255, 255}
-	colorBlack     = [3]int{0, 0, 0}
+	colorBlack     = colorSonarInk
 
 	// Outcome colours.
 	colorGreen    = [3]int{34, 139, 34}
@@ -123,7 +127,7 @@ func RenderPDF(summary *MigrationSummary) ([]byte, error) {
 	pdf.SetTopMargin(headerBandH)
 
 	pdf.SetHeaderFuncMode(func() {
-		addPageHeader(pdf, summary.RunID, summary.GeneratedAt)
+		addPageHeader(pdf, summary.RunID, summary.GeneratedAt, version.Version)
 	}, true)
 	pdf.SetFooterFunc(func() {
 		addPageFooter(pdf)
@@ -191,17 +195,18 @@ func renderLimitations(pdf *fpdf.Fpdf, limitations []string, predictive bool) {
 	}
 }
 
-// registerUnicodeFont registers every embedded TTF (NotoSans, Poppins,
+// registerUnicodeFont registers every embedded TTF (NotoSans, Lora,
 // Inter) so SetFont(<family>, ...) can switch families per usage:
-// Poppins for headings (#167), Inter for body cells (#167), NotoSans as
+// Lora for headings (#167), Inter for body cells (#167), NotoSans as
 // the Unicode-coverage fallback for legacy callers and any string the
 // Sonar-branded fonts can't render. Embedded once at PDF creation so
 // the per-cell SetFont calls don't repay registration cost.
 func registerUnicodeFont(pdf *fpdf.Fpdf) {
 	pdf.AddUTF8FontFromBytes(pdfFontFamily, "", notoSansRegular)
 	pdf.AddUTF8FontFromBytes(pdfFontFamily, "B", notoSansBold)
-	pdf.AddUTF8FontFromBytes(pdfFontFamilyHeading, "", poppinsRegular)
-	pdf.AddUTF8FontFromBytes(pdfFontFamilyHeading, "B", poppinsBold)
+	pdf.AddUTF8FontFromBytes(pdfFontFamilyHeading, "", loraRegular)
+	pdf.AddUTF8FontFromBytes(pdfFontFamilyHeading, "B", loraBold)
+	pdf.AddUTF8FontFromBytes(pdfFontFamilyMono, "", spaceMonoRegular)
 	pdf.AddUTF8FontFromBytes(pdfFontFamilyBody, "", interRegular)
 	pdf.AddUTF8FontFromBytes(pdfFontFamilyBody, "B", interBold)
 }
@@ -252,124 +257,101 @@ const (
 // page mockup; pages 2+ switch to the standalone Sonar glyph on the
 // left with the Run ID and generation timestamp right-aligned, both in
 // small Inter so the band stays a single visual line.
-func addPageHeader(pdf *fpdf.Fpdf, runID string, generatedAt time.Time) {
-	pageW, _ := pdf.GetPageSize()
+func addPageHeader(pdf *fpdf.Fpdf, runID string, generatedAt time.Time, toolVersion string) {
+	pageW, pageH := pdf.GetPageSize()
+
+	// Page background (#734): every page is painted with the Sonar
+	// off-white before any content so tables sit on it like cards.
+	setFillColor(pdf, colorSonarPageBg)
+	pdf.Rect(0, 0, pageW, pageH, "F")
+
+	rightW := pageW - 2*pageMarginRight
+	pdf.SetFont(pdfFontFamilyMono, "", 7)
+	setColor(pdf, colorDarkGray)
 
 	if pdf.PageNo() == 1 {
 		pdf.ImageOptions("sonar-logo-header", pageMarginLeft, 6,
 			headerLogoWidth, 0, false,
 			fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+		pdf.SetXY(pageMarginLeft, 8)
+		pdf.CellFormat(rightW, 4, "Migration report | SonarQube Server to Cloud | Tool "+toolVersion, "", 0, "R", false, 0, "")
+		setColor(pdf, colorBlack)
 		pdf.SetY(headerBandH)
 		return
 	}
 
-	// Page 2+ header: small Sonar glyph left, Run ID + timestamp right.
+	// Page 2+ header: small Sonar glyph left, monospace breadcrumb with
+	// Run ID + timestamp right.
 	glyphY := 6.0
 	pdf.ImageOptions(pdfLogoFooterKey, pageMarginLeft, glyphY,
 		headerGlyphWidth, 0, false,
 		fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
 
-	pdf.SetFont(pdfFontFamilyBody, "", 8)
-	setColor(pdf, colorDarkGray)
-	rightText := fmt.Sprintf("Run ID: %s  |  Generated: %s",
-		runID, generatedAt.Format(dateTimeLayout))
-	textY := glyphY + (headerGlyphWidth-4)/2
-	rightW := pageW - 2*pageMarginRight
-	pdf.SetXY(pageMarginLeft, textY)
-	pdf.CellFormat(rightW, 5, rightText, "", 0, "R", false, 0, "")
+	rightText := fmt.Sprintf("Run ID: %s | Generated: %s | Tool %s",
+		runID, generatedAt.Format(dateTimeLayout), toolVersion)
+	pdf.SetXY(pageMarginLeft, glyphY+(headerGlyphWidth-4)/2)
+	pdf.CellFormat(rightW, 4, rightText, "", 0, "R", false, 0, "")
 	setColor(pdf, colorBlack)
 
 	pdf.SetY(headerBandH)
 }
 
-// addPageFooter renders the Sonar-branded footer band (#167):
-//   - light-blue full-width background (#b7d3f2)
-//   - Sonar glyph + "© <year>, SonarSource Sàrl" on the left, Inter 8pt
-//   - "Page <n>" on the right, Inter 8pt
-//
-// The band sits flush against the bottom margin so it visually frames
-// the page like the mockup in #167.
+// addPageFooter renders the Sonar footer (#734): a thin divider rule,
+// the Sonar glyph with "Confidential - ©<year>, SonarSource Sàrl" on the
+// left and the bare page number on the right, in Inter 8pt on the page
+// background.
 func addPageFooter(pdf *fpdf.Fpdf) {
 	pageW, pageH := pdf.GetPageSize()
 	bandY := pageH - footerBandH - 2
 
-	// Light-blue band.
-	setFillColor(pdf, colorSonarLightBlue)
-	pdf.Rect(0, bandY, pageW, footerBandH, "F")
+	pdf.SetDrawColor(colorSonarRule[0], colorSonarRule[1], colorSonarRule[2])
+	pdf.Line(0, bandY, pageW, bandY)
+	// Restore the document-wide Sonar grey for table borders (sticky).
+	pdf.SetDrawColor(colorSonarGrey[0], colorSonarGrey[1], colorSonarGrey[2])
 
-	// Sonar glyph, centred vertically in the band, with a small left
-	// inset. h=0 means "preserve aspect ratio".
 	glyphY := bandY + (footerBandH-footerLogoWidth)/2
 	pdf.ImageOptions(pdfLogoFooterKey, pageMarginLeft, glyphY,
 		footerLogoWidth, 0, false,
 		fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
 
-	// Copyright text — Inter 8pt, vertically centred.
 	pdf.SetFont(pdfFontFamilyBody, "", 8)
 	setColor(pdf, colorBlack)
-	copyText := fmt.Sprintf("© %d, SonarSource Sàrl", time.Now().Year())
+	copyText := fmt.Sprintf("Confidential - ©%d, SonarSource Sàrl", time.Now().Year())
 	textW := pageW - 2*pageMarginLeft - footerLogoWidth - 4
 	pdf.SetXY(pageMarginLeft+footerLogoWidth+4, bandY+(footerBandH-5)/2)
 	pdf.CellFormat(textW/2, 5, copyText, "", 0, "L", false, 0, "")
 
-	// Page number on the right.
 	pdf.SetXY(pageW/2, bandY+(footerBandH-5)/2)
 	pdf.CellFormat(pageW/2-pageMarginRight, 5,
-		fmt.Sprintf("Page %d", pdf.PageNo()), "", 0, "R", false, 0, "")
+		fmt.Sprintf("%d", pdf.PageNo()), "", 0, "R", false, 0, "")
 }
 
-// renderTitleBanner draws the Sonar-branded title banner (#167): full-
-// width light-blue (#b7d3f2) background with the report title centred
-// inside it. The predictive variant renders "SonarQube Migration
-// Predictive Report" with "Predictive" underlined; the actual variant
-// renders "SonarQube Migration Report" with no underline. Title font
-// is Poppins Bold.
+// renderTitleBanner draws the report title (#734): left-aligned Lora Bold
+// on the page background with the last word in Sonar blue, matching the
+// new Sonar slide/datasheet look. Predictive variant: "SonarQube
+// Migration" + underlined blue "Predictive" + "Report"; actual variant:
+// "SonarQube Migration" + blue "Report".
 func renderTitleBanner(pdf *fpdf.Fpdf, predictive bool) {
 	const fontSize = 22.0
 	const bannerH = 18.0
 	const lineH = 12.0
 
-	pageW, _ := pdf.GetPageSize()
 	y := pdf.GetY()
+	pdf.SetXY(pageMarginLeft, y+(bannerH-lineH)/2)
 
-	// Light-blue background, full page width.
-	setFillColor(pdf, colorSonarLightBlue)
-	pdf.Rect(0, y, pageW, bannerH, "F")
-
-	pdf.SetFont(pdfFontFamilyHeading, "B", fontSize)
-	setColor(pdf, colorSonarBlue)
-
-	prefix := "SonarQube Migration "
-	var middle, suffix string
+	write := func(style string, c [3]int, text string) {
+		pdf.SetFont(pdfFontFamilyHeading, style, fontSize)
+		setColor(pdf, c)
+		pdf.Write(lineH, text)
+	}
+	write("B", colorBlack, "SonarQube Migration ")
 	if predictive {
-		middle, suffix = "Predictive", " Report"
+		write("BU", colorSonarBlue, "Predictive")
+		write("B", colorBlack, " Report")
 	} else {
-		// Whole title is plain bold; no underlined segment.
-		prefix = "SonarQube Migration Report"
+		write("B", colorSonarBlue, "Report")
 	}
-
-	pdf.SetFont(pdfFontFamilyHeading, "B", fontSize)
-	prefixW := pdf.GetStringWidth(prefix)
-	var middleW, suffixW float64
-	if predictive {
-		pdf.SetFont(pdfFontFamilyHeading, "BU", fontSize)
-		middleW = pdf.GetStringWidth(middle)
-		pdf.SetFont(pdfFontFamilyHeading, "B", fontSize)
-		suffixW = pdf.GetStringWidth(suffix)
-	}
-	totalW := prefixW + middleW + suffixW
-	startX := (pageW - totalW) / 2
-	textY := y + (bannerH-lineH)/2
-
-	pdf.SetXY(startX, textY)
-	pdf.SetFont(pdfFontFamilyHeading, "B", fontSize)
-	pdf.Write(lineH, prefix)
-	if predictive {
-		pdf.SetFont(pdfFontFamilyHeading, "BU", fontSize)
-		pdf.Write(lineH, middle)
-		pdf.SetFont(pdfFontFamilyHeading, "B", fontSize)
-		pdf.Write(lineH, suffix)
-	}
+	setColor(pdf, colorBlack)
 	pdf.SetY(y + bannerH)
 }
 
@@ -380,10 +362,10 @@ func renderTitlePage(pdf *fpdf.Fpdf, summary *MigrationSummary) {
 
 	setColor(pdf, colorBlack)
 	pdf.SetFont(pdfFontFamilyBody, "", 11)
-	pdf.CellFormat(0, 7, "Run ID: "+summary.RunID, "", 1, "C", false, 0, "")
-	pdf.CellFormat(0, 7, "Generated: "+summary.GeneratedAt.Format(dateTimeLayout), "", 1, "C", false, 0, "")
+	pdf.CellFormat(0, 7, "Run ID: "+summary.RunID, "", 1, "L", false, 0, "")
+	pdf.CellFormat(0, 7, "Generated: "+summary.GeneratedAt.Format(dateTimeLayout), "", 1, "L", false, 0, "")
 	if len(summary.Runs) > 0 {
-		pdf.CellFormat(0, 7, fmt.Sprintf("Cumulative over %d migration runs", len(summary.Runs)), "", 1, "C", false, 0, "")
+		pdf.CellFormat(0, 7, fmt.Sprintf("Cumulative over %d migration runs", len(summary.Runs)), "", 1, "L", false, 0, "")
 	}
 	pdf.Ln(8)
 
@@ -410,7 +392,7 @@ func renderExecutiveSummary(pdf *fpdf.Fpdf, sections []Section, omit map[string]
 	widths := []float64{objectsWidth, countWidth, countWidth, countWidth,
 		countWidth, countWidth, countWidth}
 
-	// Header row — Poppins Bold on the Sonar primary background (#167). Font
+	// Header row — Lora Bold on the Sonar primary background (#167). Font
 	// size 7 so the longest label ("Near Full Migration", ~24mm at 7pt) fits
 	// the narrowed 26mm count columns (#426).
 	pdf.SetDrawColor(colorSonarGrey[0], colorSonarGrey[1], colorSonarGrey[2])
@@ -467,7 +449,7 @@ func renderExecutiveSummary(pdf *fpdf.Fpdf, sections []Section, omit map[string]
 		pdf.Ln(-1)
 	}
 
-	// Totals row — matches the header styling (Poppins Bold on #126ed3).
+	// Totals row — matches the header styling (Lora Bold on #126ed3).
 	setFillColor(pdf, colorSonarBlue)
 	pdf.SetTextColor(255, 255, 255)
 	pdf.SetFont(pdfFontFamilyHeading, "B", 10)
@@ -499,7 +481,7 @@ func renderSection(pdf *fpdf.Fpdf, section Section, predictive bool) {
 	pdf.Ln(8)
 	checkPageBreak(pdf, 30)
 
-	// Section header — Poppins Bold, Sonar primary (#167).
+	// Section header — Lora Bold, Sonar primary (#167).
 	setColor(pdf, colorSonarBlue)
 	pdf.SetFont(pdfFontFamilyHeading, "B", 14)
 	pdf.CellFormat(0, 10, section.Name, "", 1, "L", false, 0, "")
@@ -1771,7 +1753,7 @@ func sortedCountedReasons(counts map[string]int) []string {
 }
 
 func renderTableHeader(pdf *fpdf.Fpdf, headers []string, widths []float64) {
-	// Sonar primary (#126ed3) bg + white Poppins Bold text (#167).
+	// Sonar primary (#126ed3) bg + white Lora Bold text (#167).
 	// Cell borders use the Sonar grey (#9e9e9e) set via SetDrawColor.
 	pdf.SetDrawColor(colorSonarGrey[0], colorSonarGrey[1], colorSonarGrey[2])
 	setFillColor(pdf, colorSonarBlue)
@@ -1928,7 +1910,7 @@ func lowerLabelPreservingProductName(s string) string {
 // ---------------------------------------------------------------------------
 
 // renderSectionHeading draws a section heading using the same heading
-// idiom as renderLimitations / renderSection (Poppins Bold, Sonar primary)
+// idiom as renderLimitations / renderSection (Lora Bold, Sonar primary)
 // with the surrounding spacing + page-break guard, so every runtime
 // section is visually consistent with the rest of the report.
 func renderSectionHeading(pdf *fpdf.Fpdf, title string) {

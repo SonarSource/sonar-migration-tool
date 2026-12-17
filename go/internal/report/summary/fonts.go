@@ -9,7 +9,7 @@ import _ "embed"
 // Noto Sans is kept as the fallback Unicode font: it has the broadest
 // glyph coverage among the three families embedded here (Latin extended,
 // Greek, Cyrillic, symbols), so any string that the Sonar-branded fonts
-// (Poppins, Inter) can't render still has a non-mangled rendering.
+// (Lora, Inter) can't render still has a non-mangled rendering.
 // fpdf's built-in core fonts (Helvetica, Times, Courier) are limited to
 // Windows-1252 single-byte encoding, which mangles characters outside
 // that range.
@@ -22,14 +22,21 @@ var notoSansRegular []byte
 //go:embed fonts/NotoSans-Bold.ttf
 var notoSansBold []byte
 
-// Poppins drives the Sonar-branded title banner, section headers, and
-// table headers (#167). Licensed under SIL OFL — see fonts/OFL-Poppins.txt.
+// Lora drives the Sonar-branded title, section headers, and table headers
+// (#734 re-skin, replacing Poppins). Licensed under SIL OFL — see
+// fonts/OFL-Lora.txt.
 
-//go:embed fonts/Poppins-Regular.ttf
-var poppinsRegular []byte
+//go:embed fonts/Lora-Regular.ttf
+var loraRegular []byte
 
-//go:embed fonts/Poppins-Bold.ttf
-var poppinsBold []byte
+//go:embed fonts/Lora-Bold.ttf
+var loraBold []byte
+
+// Space Mono drives the monospace breadcrumb line in the page header
+// (#734). Licensed under SIL OFL — see fonts/OFL-SpaceMono.txt.
+
+//go:embed fonts/SpaceMono-Regular.ttf
+var spaceMonoRegular []byte
 
 // Inter drives the table body cells and the page footer (#167). Licensed
 // under SIL OFL — see fonts/LICENSE-Inter.txt.
@@ -53,7 +60,8 @@ var sonarLogoFooter []byte
 
 // Font family names registered with fpdf.
 const (
-	pdfFontFamily        = "NotoSans" // Unicode fallback (legacy, kept for completeness).
-	pdfFontFamilyHeading = "Poppins"  // Title banner, section + table headers (#167).
-	pdfFontFamilyBody    = "Inter"    // Table body cells, footer text (#167).
+	pdfFontFamily        = "NotoSans"  // Unicode fallback (legacy, kept for completeness).
+	pdfFontFamilyHeading = "Lora"      // Title, section + table headers (#734).
+	pdfFontFamilyMono    = "SpaceMono" // Header breadcrumb line (#734).
+	pdfFontFamilyBody    = "Inter"     // Table body cells, footer text (#167).
 )

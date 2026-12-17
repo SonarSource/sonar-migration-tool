@@ -541,6 +541,29 @@ func assertPDF(t *testing.T, path string) {
 	if string(magic) != "%PDF-" {
 		t.Errorf("%q does not start with %%PDF- (got %q) — not a valid PDF", path, string(magic))
 	}
+	assertPDFBranding(t, path)
+}
+
+// assertPDFBranding checks the Sonar re-skin (#734) shipped in the real
+// binary: the embedded font dictionaries are written uncompressed by fpdf,
+// so the Lora (headings), Space Mono (header breadcrumb) and Inter (body)
+// families must all be present. A missing family means a font embed was
+// dropped and text silently fell back. Page text itself is stored as
+// compressed glyph ids, so it cannot be asserted from the raw bytes.
+func assertPDFBranding(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %q: %v", path, err)
+	}
+	for _, font := range []string{"/BaseFont /utf8lora", "/BaseFont /utf8spacemono", "/BaseFont /utf8inter"} {
+		if !bytes.Contains(raw, []byte(font)) {
+			t.Errorf("PDF %q is missing the %q font dictionary — Sonar branding fonts not embedded", path, font)
+		}
+	}
+	if bytes.Contains(raw, []byte("/BaseFont /utf8poppins")) {
+		t.Errorf("PDF %q still embeds Poppins — the pre-#734 branding", path)
+	}
 }
 
 // assertFileContains checks a text artifact exists, is non-trivial, and holds
