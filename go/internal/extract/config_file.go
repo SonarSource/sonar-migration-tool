@@ -374,6 +374,8 @@ func (s configFileShape) applySectionedShapeTo(cfg *ExtractConfig) {
 	}
 	if s.BranchRegexp != "" {
 		cfg.BranchRegexp = s.BranchRegexp
+	}
+	if len(s.ExcludeBranches) > 0 {
 		cfg.ExcludeBranches = s.ExcludeBranches
 	}
 	// #666: an outer pair wins as a whole over the nested one.

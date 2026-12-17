@@ -704,6 +704,7 @@ func TestLoadExtractConfigFileExcludeBranches(t *testing.T) {
 	}{
 		{"flat", `{"url":"http://sq","token":"t","exclude_branches":["feature/*","bugfix/*"]}`, []string{"feature/*", "bugfix/*"}},
 		{"unified top-level", `{"exclude_branches":["feature/*"],"source":{"url":"u","token":"t"}}`, []string{"feature/*"}},
+		{"command-sectioned top-level", `{"exclude_branches":["feature/*"],"extract":{"url":"u","token":"t"}}`, []string{"feature/*"}},
 		{"unified source wins", `{"exclude_branches":["top/*"],"source":{"url":"u","token":"t","exclude_branches":["src/*"]}}`, []string{"src/*"}},
 		{"unset", `{"url":"http://sq","token":"t"}`, nil},
 	}
