@@ -253,7 +253,7 @@ func TestTier0_FlagRegistration(t *testing.T) {
 // hidden from migrate --help but still accepted by the flag parser.
 func TestTier0_MigrateSkipProfilesDeprecated(t *testing.T) {
 	res := runCLI(t, "migrate", "--help")
-	if strings.Contains(res.Stdout+res.Stderr, "skip_profiles") {
+	if strings.Contains(res.stdout+res.stderr, "skip_profiles") {
 		t.Error("migrate --help must not document the deprecated --skip_profiles")
 	}
 }
