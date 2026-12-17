@@ -63,6 +63,11 @@ type configFileShape struct {
 	// shape (4), source.branch_regexp wins when both are set — see
 	// unifiedSourceBlock. #582.
 	BranchRegexp string `json:"branch_regexp"`
+	// ExcludeBranches is the top-level "exclude_branches" value, the same field
+	// migrate reads: glob patterns for non-main branches that get no per-branch
+	// data. In the unified shape (4), source.exclude_branches wins when both
+	// are set.
+	ExcludeBranches []string `json:"exclude_branches"`
 	// PortfolioKeyRegexp / PortfolioNameRegexp are the top-level
 	// "portfolio_key_regexp" / "portfolio_name_regexp" values. In the unified
 	// shape (4), the source.* equivalents win when set — see
@@ -133,6 +138,9 @@ type unifiedSourceBlock struct {
 	// BranchRegexp, when set, overrides the top-level "branch_regexp" for
 	// this source. #582.
 	BranchRegexp string `json:"branch_regexp"`
+	// ExcludeBranches, when set, overrides the top-level "exclude_branches" for
+	// this source.
+	ExcludeBranches []string `json:"exclude_branches"`
 	// PortfolioKeyRegexp / PortfolioNameRegexp, when either is set, override
 	// the top-level pair for this source (the pair is taken from here as a
 	// whole, so a source key regexp is not falsely in conflict with a
@@ -289,6 +297,10 @@ func (s configFileShape) applyUnifiedShapeTo(cfg *ExtractConfig) {
 		sourceBranchRegexp = s.Source.BranchRegexp
 	}
 	cfg.BranchRegexp = common.FirstNonEmpty(sourceBranchRegexp, s.BranchRegexp)
+	cfg.ExcludeBranches = s.ExcludeBranches
+	if s.Source != nil && len(s.Source.ExcludeBranches) > 0 {
+		cfg.ExcludeBranches = s.Source.ExcludeBranches
+	}
 	// #666: source.portfolio_*_regexp wins over the top-level pair.
 	cfg.PortfolioKeyRegexp, cfg.PortfolioNameRegexp = s.resolvePortfolioRegexps()
 	// #669: source.group_name_regexp wins, else the top-level field.
@@ -326,6 +338,7 @@ func (s configFileShape) applyLegacySonarQubeShapeTo(cfg *ExtractConfig) {
 	cfg.objectsRaw = s.Objects
 	cfg.ProjectKey = common.ResolveDeprecatedProjectKey(s.ProjectKey, s.ProjectKeyRegexp)
 	cfg.BranchRegexp = s.BranchRegexp
+	cfg.ExcludeBranches = s.ExcludeBranches
 	cfg.PortfolioKeyRegexp = s.PortfolioKeyRegexp
 	cfg.PortfolioNameRegexp = s.PortfolioNameRegexp
 	cfg.GroupNameRegexp = s.GroupNameRegexp
@@ -361,6 +374,7 @@ func (s configFileShape) applySectionedShapeTo(cfg *ExtractConfig) {
 	}
 	if s.BranchRegexp != "" {
 		cfg.BranchRegexp = s.BranchRegexp
+		cfg.ExcludeBranches = s.ExcludeBranches
 	}
 	// #666: an outer pair wins as a whole over the nested one.
 	if s.PortfolioKeyRegexp != "" || s.PortfolioNameRegexp != "" {
@@ -397,6 +411,7 @@ func (s configFileShape) applyFlatShapeTo(cfg *ExtractConfig) {
 	cfg.objectsRaw = s.Objects
 	cfg.ProjectKey = common.ResolveDeprecatedProjectKey(s.ProjectKey, s.ProjectKeyRegexp)
 	cfg.BranchRegexp = s.BranchRegexp
+	cfg.ExcludeBranches = s.ExcludeBranches
 	cfg.PortfolioKeyRegexp = s.PortfolioKeyRegexp
 	cfg.PortfolioNameRegexp = s.PortfolioNameRegexp
 	cfg.GroupNameRegexp = s.GroupNameRegexp

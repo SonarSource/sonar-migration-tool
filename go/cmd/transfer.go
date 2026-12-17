@@ -493,6 +493,12 @@ func loadTransferFileDefaults(path string) (transferConfig, error) {
 	cfg.skipProjectDataMigration = migrateCfg.SkipProjectDataMigration
 	cfg.debug = migrateCfg.Debug
 	cfg.excludeBranches = migrateCfg.ExcludeBranches
+	if len(cfg.excludeBranches) == 0 {
+		// A source.exclude_branches value given only for extract still has to
+		// reach migrate's cap, and the other way round (see extract's
+		// ExcludeBranches): both phases must filter the same branches.
+		cfg.excludeBranches = extractCfg.ExcludeBranches
+	}
 	// #582 — each side keeps its own independently-resolved config-file
 	// value (extractCfg.BranchRegexp already applied source.branch_regexp
 	// vs top-level precedence; migrateCfg.BranchRegexp did the same for
@@ -807,6 +813,7 @@ func runTransferExtract(ctx context.Context, cfg transferConfig) (projectKeys, s
 		CertPassword:    cfg.certPassword,
 		Insecure:        cfg.insecure,
 		BranchRegexp:    cfg.sourceBranchRegexp,
+		ExcludeBranches: cfg.excludeBranches,
 		// Transfer extracts the project's issues and hotspots so the
 		// downstream migrate phase can replay them. Only skipped when
 		// the operator opts out of project-data migration entirely

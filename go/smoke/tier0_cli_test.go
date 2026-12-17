@@ -63,7 +63,7 @@ var commandFlags = map[string][]string{
 	"analysis_report": {"--export_directory"},
 	"extract": {
 		"--branch_analyzed_after", "--branch_regexp", "--cert_password",
-		"--concurrency", "--config", "--export_directory", "--extract_id",
+		"--concurrency", "--config", "--exclude_branches", "--export_directory", "--extract_id",
 		"--extract_type", "--group_name_regexp", "--history_max_points", "--history_min_interval_days",
 		"--insecure", "--key_file_path", "--migrate_history", "--objects",
 		"--pem_file_path", "--permission_template_regexp", "--portfolio_key_regexp",

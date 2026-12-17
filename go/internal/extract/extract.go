@@ -71,6 +71,14 @@ type ExtractConfig struct {
 	// #529/#536). The project's main branch is always kept regardless of
 	// whether it matches. Empty means "extract every branch" (#582).
 	BranchRegexp string
+	// ExcludeBranches holds glob patterns for non-main branches that get no
+	// per-branch data (issues, hotspots, source, SCM, versions, history), the
+	// same patterns migrate's --exclude_branches takes. Extract needs them to
+	// apply migrate's 10-branch cap to the same branches migrate will: a cap
+	// computed before an exclusion could keep a branch migrate then drops, and
+	// drop one it would have kept. The getBranches records themselves stay
+	// complete.
+	ExcludeBranches []string
 	// PortfolioKeyRegexp / PortfolioNameRegexp, when non-empty, limit which
 	// portfolios get extracted: the getPortfolios task writes only matching
 	// portfolios, so getPortfolioDetails and getPortfolioProjects (which
@@ -156,6 +164,9 @@ type Executor struct {
 	ProjectKeys   []string        // non-empty → limit extraction to these project keys
 	SkipIssueSync bool            // drop additionalFields=_all + hotspot detail enrichment. #398.
 	Progress      *common.Tracker // run-wide progress/ETA estimator (#520)
+
+	// ExcludeBranches — see ExtractConfig.
+	ExcludeBranches []string
 
 	// BranchRe is the compiled form of ExtractConfig.BranchRegexp, or nil
 	// when unset (meaning "no branch filtering"). #582.
@@ -458,6 +469,7 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 		return nil, err
 	}
 	executor.BranchAnalyzedAfter = branchAnalyzedAfter
+	executor.ExcludeBranches = cfg.ExcludeBranches
 	executor.PortfolioFilter = portfolioFilter
 
 	// Truncation tracking (#574). The observer is installed on the raw

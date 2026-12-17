@@ -1242,21 +1242,13 @@ func sortBranchesMainFirst(branches []branchInfo) {
 }
 
 func filterBranches(branches []branchInfo, excludePatterns []string) []branchInfo {
-	if len(excludePatterns) == 0 {
-		return branches
-	}
-	var filtered []branchInfo
-	for _, b := range branches {
-		if b.IsMain {
-			filtered = append(filtered, b)
-			continue
-		}
-		if matchesAnyGlob(b.Name, excludePatterns) {
-			continue
-		}
-		filtered = append(filtered, b)
-	}
-	return filtered
+	return common.ExcludeBranchesByGlob(branches, excludePatterns, branchInfoView)
+}
+
+// branchInfoView lets the branch selection shared with extract (see
+// common.CapBranchesBy) read a branchInfo.
+func branchInfoView(b branchInfo) (string, bool, time.Time) {
+	return b.Name, b.IsMain, b.LastAnalysisDate
 }
 
 // filterBranchesByRegexp keeps only branches whose name matches re,
@@ -1282,31 +1274,11 @@ func filterBranchesByRegexp(branches []branchInfo, re *regexp.Regexp) []branchIn
 }
 
 func matchesAnyGlob(name string, patterns []string) bool {
-	for _, p := range patterns {
-		if matched, _ := filepath.Match(p, name); matched {
-			return true
-		}
-	}
-	return false
+	return common.MatchesAnyGlob(name, patterns)
 }
 
-// releaseBranchPattern identifies long-lived release branches (#584):
-// "Release" or "release" followed by anything, e.g. "release/2.0",
-// "Release-1.0".
-var releaseBranchPattern = regexp.MustCompile(`^[Rr]elease`)
-
-// isPriorityBranchName reports whether name is one of the branch names
-// always prioritized ahead of release branches and everything else
-// (#584). Exact-case match: the main branch itself is already covered by
-// branchInfo.IsMain regardless of its name, so this only needs to catch
-// additional long-lived branches literally named "master" or "develop".
-func isPriorityBranchName(name string) bool {
-	switch name {
-	case "main", "master", "develop":
-		return true
-	}
-	return false
-}
+// isPriorityBranchName — see common.IsPriorityBranchName.
+func isPriorityBranchName(name string) bool { return common.IsPriorityBranchName(name) }
 
 // capBranches enforces MaxBranchesPerProject (#584): a hard safeguard on
 // how many long-lived branches one project migrates, regardless of how
@@ -1319,42 +1291,7 @@ func isPriorityBranchName(name string) bool {
 // maxBranches) and the branches the cap dropped, so the caller can report
 // them.
 func capBranches(branches []branchInfo, maxBranches int) (kept, dropped []branchInfo) {
-	if len(branches) <= maxBranches {
-		return branches, nil
-	}
-
-	var primary, release, rest []branchInfo
-	for _, b := range branches {
-		switch {
-		case b.IsMain || isPriorityBranchName(b.Name):
-			primary = append(primary, b)
-		case releaseBranchPattern.MatchString(b.Name):
-			release = append(release, b)
-		default:
-			rest = append(rest, b)
-		}
-	}
-	sortBranchesByRecency(release)
-	sortBranchesByRecency(rest)
-
-	ordered := append(append(primary, release...), rest...)
-	return ordered[:maxBranches], ordered[maxBranches:]
-}
-
-// sortBranchesByRecency orders branches most-recently-analyzed first
-// (#584's tie-break within the release and catch-all tiers). A branch
-// that was never analyzed (zero LastAnalysisDate) sorts last.
-func sortBranchesByRecency(branches []branchInfo) {
-	slices.SortStableFunc(branches, func(a, b branchInfo) int {
-		switch {
-		case a.LastAnalysisDate.After(b.LastAnalysisDate):
-			return -1
-		case a.LastAnalysisDate.Before(b.LastAnalysisDate):
-			return 1
-		default:
-			return 0
-		}
-	})
+	return common.CapBranchesBy(branches, maxBranches, branchInfoView)
 }
 
 // recordBranchLimitSkip records that a branch was dropped by the
