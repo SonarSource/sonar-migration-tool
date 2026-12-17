@@ -137,7 +137,7 @@ func buildMigrateConfig(cmd *cobra.Command, args []string) (migrate.MigrateConfi
 		cfg.SkipProfilesSet = true
 	}
 	if cfg.SkipProfilesSet {
-		slog.Warn("skip_profiles has no effect anymore (quality profiles are now created sequentially) and is ignored; remove it from the config file / command line (#399)")
+		slog.Warn("skip_profiles is deprecated and ignored, whatever its value (quality profiles are now always created, sequentially); please remove it from the config file / command line (#399)")
 	}
 	// --skip_issue_sync explicitly turns off the trailing sync. The
 	// flag always wins over the config-file skip_issue_sync field.

@@ -170,7 +170,7 @@ type MigrateConfig struct {
 
 	// SkipProfilesSet records that the deprecated, ignored skip_profiles
 	// option was supplied (config file or CLI) so a warning can be logged (#399).
-	SkipProfilesSet bool
+	SkipProfilesSet          bool
 	IncludeProjectData       bool
 	SkipIssueSync            bool // Skip the final issue / hotspot metadata sync (#299).
 	SkipProjectDataMigration bool // Skip importProjectData + the trailing sync tasks (#303).
