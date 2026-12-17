@@ -168,7 +168,9 @@ type MigrateConfig struct {
 	// command for project-scoped migration. Takes precedence over TargetTask.
 	TargetTasks []string
 
-	SkipProfiles             bool
+	// SkipProfilesSet records that the deprecated, ignored skip_profiles
+	// option was supplied (config file or CLI) so a warning can be logged (#399).
+	SkipProfilesSet          bool
 	IncludeProjectData       bool
 	SkipIssueSync            bool // Skip the final issue / hotspot metadata sync (#299).
 	SkipProjectDataMigration bool // Skip importProjectData + the trailing sync tasks (#303).
@@ -905,7 +907,7 @@ func prepareMigratePlan(cfg MigrateConfig, logger *slog.Logger) (*migratePlan, e
 		logger.Info("issue-sync disabled: skipping syncHotspotMetadata")
 	}
 
-	targets := MigrateTargetTasks(registry, cfg.TargetTask, MigrateTargetTasksFlags{SkipProfiles: cfg.SkipProfiles, IncludeProjectData: cfg.IncludeProjectData, SkipIssueSync: cfg.SkipIssueSync, SkipProjectDataMigration: cfg.SkipProjectDataMigration}, cfg.TargetTasks, cfg.Objects)
+	targets := MigrateTargetTasks(registry, cfg.TargetTask, MigrateTargetTasksFlags{IncludeProjectData: cfg.IncludeProjectData, SkipIssueSync: cfg.SkipIssueSync, SkipProjectDataMigration: cfg.SkipProjectDataMigration}, cfg.TargetTasks, cfg.Objects)
 	var taskSet map[string]bool
 	// Explicit overrides win over the --objects filter (see
 	// MigrateTargetTasks' documented precedence): don't let the

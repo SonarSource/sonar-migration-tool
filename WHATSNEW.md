@@ -1,5 +1,11 @@
 # What's New
 
+# v1.5 - Unreleased
+
+## Enhancements
+
+- **`--skip_profiles` is deprecated and ignored.** Quality profiles are now created sequentially during `migrate`, which removes the concurrency problem the option was designed to avoid, so profile migration can no longer be skipped. **Behavior change:** a `migrate` run that used `--skip_profiles` (or `"skip_profiles": true` in the config file) to leave the target's quality profiles alone now creates, restores and assigns them. The flag and the config field are still accepted so existing scripts and config files keep working, but they have no effect: the flag no longer appears in `migrate -h`, and using either one, whatever its value (`true` or `false`), logs a `WARN` asking you to remove it. ([#399](https://github.com/SonarSource/sonar-migration-tool/issues/399))
+
 # v1.3 - Unreleased
 
 Changes introduced in `sonar-migration-tool` **1.3**, since the **1.2** release. Issue numbers refer to [GitHub issues](https://github.com/SonarSource/sonar-migration-tool/issues).

@@ -118,7 +118,6 @@ var migrateIssueSyncTasks = map[string]bool{
 // the function's parameter count past Sonar's limit (same rationale as
 // the existing migrateItemLoop bundling in helpers.go).
 type MigrateTargetTasksFlags struct {
-	SkipProfiles             bool
 	IncludeProjectData       bool
 	SkipIssueSync            bool
 	SkipProjectDataMigration bool
@@ -157,7 +156,7 @@ func MigrateTargetTasks(reg map[string]*TaskDef, targetTask string, flags Migrat
 // --skip_issue_sync. Without this, transfer would always run
 // importProjectData + the syncs even when the operator opted out,
 // because the explicit list bypassed isExcludedTask. The other gates
-// (--skip_profiles, project-data-without-flag) don't apply to
+// (project-data-without-flag) don't apply to
 // transfer's curated list, so only the project-data and issue-sync
 // membership maps are consulted here.
 func filterExplicitTargetTasks(targetTasks []string, flags MigrateTargetTasksFlags) []string {
@@ -181,7 +180,7 @@ func defaultMigrateTargetTasks(reg map[string]*TaskDef, flags MigrateTargetTasks
 	excluded := excludedMigrateTasks(objects)
 	var tasks []string
 	for name := range reg {
-		if isExcludedTask(name, flags.SkipProfiles, flags.IncludeProjectData, flags.SkipIssueSync, flags.SkipProjectDataMigration) {
+		if isExcludedTask(name, flags.IncludeProjectData, flags.SkipIssueSync, flags.SkipProjectDataMigration) {
 			continue
 		}
 		if excluded[name] {
@@ -195,14 +194,11 @@ func defaultMigrateTargetTasks(reg map[string]*TaskDef, flags MigrateTargetTasks
 
 var excludePrefixes = []string{"get", "delete", "reset"}
 
-func isExcludedTask(name string, skipProfiles, includeProjectData, skipIssueSync, skipProjectDataMigration bool) bool {
+func isExcludedTask(name string, includeProjectData, skipIssueSync, skipProjectDataMigration bool) bool {
 	for _, prefix := range excludePrefixes {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
-	}
-	if skipProfiles && (strings.Contains(name, "Profile") || strings.Contains(name, "profile")) {
-		return true
 	}
 	// Project-data migration is the wider gate: it covers the whole
 	// importProjectData + sync trio. Checked before --include-scan-

@@ -83,7 +83,7 @@ var commandFlags = map[string][]string{
 		"--portfolio_name_regexp", "--project_data_build_concurrency",
 		"--project_key_regexp", "--project_key_pattern", "--pt_regexp",
 		"--run_id", "--skip_issue_sync",
-		"--skip_profiles", "--skip_project_data_migration", "--target_task",
+		"--skip_project_data_migration", "--target_task",
 		"--target_token", "--target_url", "--timeout",
 		"--use_slb_for_reference_branch_new_code",
 	},
@@ -246,6 +246,15 @@ func TestTier0_FlagRegistration(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTier0_MigrateSkipProfilesDeprecated asserts --skip_profiles (#399) is
+// hidden from migrate --help but still accepted by the flag parser.
+func TestTier0_MigrateSkipProfilesDeprecated(t *testing.T) {
+	res := runCLI(t, "migrate", "--help")
+	if strings.Contains(res.stdout+res.stderr, "skip_profiles") {
+		t.Error("migrate --help must not document the deprecated --skip_profiles")
 	}
 }
 

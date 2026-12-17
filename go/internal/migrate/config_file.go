@@ -20,18 +20,21 @@ import (
 //   - else                     -> shape 1 (flat)
 type configFileShape struct {
 	// Shape 1 (flat) fields. Also reused inside Shape 2's "migrate" object.
-	Token              string `json:"token"`
-	EnterpriseKey      string `json:"enterprise_key"`
-	URL                string `json:"url"`
-	Edition            string `json:"edition"`
-	ExportDirectory    string `json:"export_directory"`
-	Concurrency        int    `json:"concurrency"`
-	BuildConcurrency   int    `json:"project_data_build_concurrency"`
-	Timeout            int    `json:"timeout"`
-	RunID              string `json:"run_id"`
-	TargetTask         string `json:"target_task"`
-	SkipProfiles       bool   `json:"skip_profiles"`
-	IncludeProjectData bool   `json:"include_project_data"`
+	Token            string `json:"token"`
+	EnterpriseKey    string `json:"enterprise_key"`
+	URL              string `json:"url"`
+	Edition          string `json:"edition"`
+	ExportDirectory  string `json:"export_directory"`
+	Concurrency      int    `json:"concurrency"`
+	BuildConcurrency int    `json:"project_data_build_concurrency"`
+	Timeout          int    `json:"timeout"`
+	RunID            string `json:"run_id"`
+	TargetTask       string `json:"target_task"`
+	// SkipProfiles is deprecated and ignored (#399): profile creation is
+	// sequential now. Kept only so a config file that still sets it is
+	// accepted, with a warning, instead of rejected.
+	SkipProfiles       *bool `json:"skip_profiles"`
+	IncludeProjectData bool  `json:"include_project_data"`
 	// SkipIssueSync controls whether the final per-issue / per-hotspot
 	// metadata sync runs after project-data is replayed (#299).
 	// Defaults to false (sync happens); set to true (or on / yes) to
@@ -489,7 +492,7 @@ func (s configFileShape) flatMigrateConfig() MigrateConfig {
 		MaxIssueComments:   s.MaxIssueComments,
 		RunID:              s.RunID,
 		TargetTask:         s.TargetTask,
-		SkipProfiles:       s.SkipProfiles,
+		SkipProfilesSet:    s.SkipProfiles != nil,
 		IncludeProjectData: s.IncludeProjectData,
 		Debug:              s.Debug,
 		ExcludeBranches:    s.ExcludeBranches,

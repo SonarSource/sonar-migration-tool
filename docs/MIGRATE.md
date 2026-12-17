@@ -152,7 +152,7 @@ Save the file when you are done.
 Push everything to SonarQube Cloud. You'll need your SonarQube Cloud admin token and enterprise key.
 
 ```bash
-sonar-migration-tool migrate --target_token <TOKEN> --enterprise_key <ENTERPRISE_KEY> --export_directory ./files/ [--run_id <id>] [--skip_profiles]
+sonar-migration-tool migrate --target_token <TOKEN> --enterprise_key <ENTERPRISE_KEY> --export_directory ./files/ [--run_id <id>]
 ```
 
 | Flag | Description |
@@ -160,7 +160,6 @@ sonar-migration-tool migrate --target_token <TOKEN> --enterprise_key <ENTERPRISE
 | `--config` | Path to a JSON configuration file |
 | `--run_id` | Resume a failed migration from the last completed task |
 | `--target_task` | Run a specific migration task (with its dependencies) |
-| `--skip_profiles` | Skip quality profile migration/provisioning |
 | `--default_organization` | SonarQube Cloud organization key applied to every project when `organizations.csv` has no mapping. Ignored (with a WARN) if any row already carries a `sonarcloud_org_key`. Useful for small instances where every SQS project migrates into one SQC org. |
 | `--edition` | SonarQube Cloud license edition |
 | `--group_name_regexp` | Regexp pattern of user group names to migrate, implicitly anchored (`^...$`). If not set, operates on whatever groups were actually extracted. |

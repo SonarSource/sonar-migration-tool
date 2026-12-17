@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -79,7 +80,8 @@ func init() {
 	f.Int("timeout", 0, "Per-HTTP-request timeout in seconds (default: 60). The project lookup and profile comparison, which page through results, wait up to twice this. Maps to the top-level timeout config field.")
 	f.String("export_directory", "", "Root directory containing all SonarQube exports")
 	f.String("target_task", "", "Name of a specific migration task to complete")
-	f.Bool("skip_profiles", false, "Skip quality profile migration/provisioning in SonarQube Cloud")
+	f.Bool("skip_profiles", false, "Deprecated and ignored (#399): profile creation is sequential now. Remove this option.")
+	_ = f.MarkHidden("skip_profiles")
 	f.Bool(flagSkipIssueSync, false, "Skip the final per-issue and per-hotspot metadata sync (#299). Same semantics as the skip_issue_sync config-file field — defaults to false (sync happens); pass the flag to skip.")
 	f.Bool(flagSkipProjectDataMigration, false, "Skip the entire project-data migration: importProjectData and the trailing per-issue/per-hotspot sync (#303). Defaults to false (data is migrated); pass the flag to skip.")
 	f.Bool(flagFastSync, false, "Sync only the hotspots that are not in TO_REVIEW state. Defaults to false, which also syncs TO_REVIEW hotspots that carry a user comment (SonarQube's own technical comments do not count). A TO_REVIEW hotspot that is not selected is not visited at all: no lookup on the target, no tag, no back-link. #527, #699.")
@@ -132,7 +134,10 @@ func buildMigrateConfig(cmd *cobra.Command, args []string) (migrate.MigrateConfi
 	overrideInt(cmd, "timeout", &cfg.Timeout)
 	overrideInt(cmd, flagMaxIssueComments, &cfg.MaxIssueComments)
 	if cmd.Flags().Changed("skip_profiles") {
-		cfg.SkipProfiles, _ = cmd.Flags().GetBool("skip_profiles")
+		cfg.SkipProfilesSet = true
+	}
+	if cfg.SkipProfilesSet {
+		slog.Warn("skip_profiles is deprecated and ignored, whatever its value (quality profiles are now always created, sequentially); please remove it from the config file / command line (#399)")
 	}
 	// --skip_issue_sync explicitly turns off the trailing sync. The
 	// flag always wins over the config-file skip_issue_sync field.
