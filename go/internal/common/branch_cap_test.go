@@ -134,6 +134,8 @@ func TestExcludeBranchesConflict(t *testing.T) {
 	assert.NoError(t, ExcludeBranchesConflict([]string{"a"}, nil))
 	assert.NoError(t, ExcludeBranchesConflict(nil, []string{"a"}))
 	assert.NoError(t, ExcludeBranchesConflict([]string{"a", "b"}, []string{"a", "b"}))
+	assert.NoError(t, ExcludeBranchesConflict([]string{"a", "b"}, []string{"b", "a"}), "order does not matter")
+	assert.NoError(t, ExcludeBranchesConflict([]string{"a", "b"}, []string{"b", "a", "a"}), "repeats do not matter")
 	err := ExcludeBranchesConflict([]string{"a"}, []string{"b"})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "source.exclude_branches")

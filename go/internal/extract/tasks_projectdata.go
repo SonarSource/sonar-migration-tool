@@ -743,15 +743,7 @@ func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []str
 	metaByProject := groupBranchMeta(branches)
 	result := make(map[string][]string, len(metaByProject))
 	for projectKey, metas := range metaByProject {
-		slices.SortStableFunc(metas, func(a, b common.BranchDateInfo) int {
-			switch {
-			case a.IsMain && !b.IsMain:
-				return -1
-			case !a.IsMain && b.IsMain:
-				return 1
-			}
-			return 0
-		})
+		sortBranchMetaMainFirst(metas)
 		metas = common.ExcludeBranchesByGlob(metas, exclude, branchDateView)
 		res := common.SelectBranchesAnalyzedAfter(metas, cutoff)
 		if res.ForcedMainBranch != "" && logger != nil {
@@ -761,31 +753,57 @@ func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []str
 		}
 		// Back to the order the branches came in, as migrate does, so the cap
 		// sees exactly the list migrate's does.
-		keptNames := make(map[string]bool, len(res.Kept))
-		for _, k := range res.Kept {
-			keptNames[k.Name] = true
-		}
-		var inOrder []common.BranchDateInfo
-		for _, m := range metas {
-			if keptNames[m.Name] {
-				inOrder = append(inOrder, m)
-			}
-		}
-		kept, dropped := common.CapBranchesBy(inOrder, common.MaxBranchesPerProject, branchDateView)
-		if len(dropped) > 0 && logger != nil && firstCapLog(capLogged, projectKey) {
-			names := make([]string, len(dropped))
-			for i, d := range dropped {
-				names[i] = d.Name
-			}
-			logger.Info("branch cap: not extracting per-branch data for branches migrate will not migrate",
-				"project", projectKey, "kept", len(kept), "dropped", len(dropped),
-				"droppedBranches", strings.Join(names, ","), "limit", common.MaxBranchesPerProject)
-		}
+		kept, dropped := common.CapBranchesBy(keepInOrder(metas, res.Kept), common.MaxBranchesPerProject, branchDateView)
+		logBranchCap(logger, capLogged, projectKey, len(kept), dropped)
 		for _, b := range kept {
 			result[projectKey] = append(result[projectKey], b.Name)
 		}
 	}
 	return result
+}
+
+// sortBranchMetaMainFirst moves the main branch ahead of the others, keeping
+// the API order otherwise, as migrate's sortBranchesMainFirst does.
+func sortBranchMetaMainFirst(metas []common.BranchDateInfo) {
+	slices.SortStableFunc(metas, func(a, b common.BranchDateInfo) int {
+		switch {
+		case a.IsMain && !b.IsMain:
+			return -1
+		case !a.IsMain && b.IsMain:
+			return 1
+		}
+		return 0
+	})
+}
+
+// keepInOrder returns the branches of metas that are in kept, in metas' order.
+func keepInOrder(metas, kept []common.BranchDateInfo) []common.BranchDateInfo {
+	keptNames := make(map[string]bool, len(kept))
+	for _, k := range kept {
+		keptNames[k.Name] = true
+	}
+	var inOrder []common.BranchDateInfo
+	for _, m := range metas {
+		if keptNames[m.Name] {
+			inOrder = append(inOrder, m)
+		}
+	}
+	return inOrder
+}
+
+// logBranchCap logs, once per project when capLogged is non-nil, which
+// branches the cap dropped. It does nothing when nothing was dropped.
+func logBranchCap(logger *slog.Logger, capLogged *sync.Map, projectKey string, kept int, dropped []common.BranchDateInfo) {
+	if len(dropped) == 0 || logger == nil || !firstCapLog(capLogged, projectKey) {
+		return
+	}
+	names := make([]string, len(dropped))
+	for i, d := range dropped {
+		names[i] = d.Name
+	}
+	logger.Info("branch cap: not extracting per-branch data for branches migrate will not migrate",
+		"project", projectKey, "kept", kept, "dropped", len(dropped),
+		"droppedBranches", strings.Join(names, ","), "limit", common.MaxBranchesPerProject)
 }
 
 // firstCapLog reports whether the cap line for projectKey has not been logged

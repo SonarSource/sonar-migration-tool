@@ -141,12 +141,20 @@ func ResolveExcludeBranches(source, target, topLevel []string) []string {
 // ExcludeBranchesConflict returns an error when a unified config file sets both
 // source.exclude_branches and target.exclude_branches to different patterns.
 // There is no valid reading of such a file: extract and migrate have to
-// exclude the same branches (see ResolveExcludeBranches).
+// exclude the same branches (see ResolveExcludeBranches). Order and repeats do
+// not matter: ["a","b"] and ["b","a","a"] exclude the same branches.
 func ExcludeBranchesConflict(source, target []string) error {
-	if len(source) == 0 || len(target) == 0 || slices.Equal(source, target) {
+	if len(source) == 0 || len(target) == 0 || slices.Equal(patternSet(source), patternSet(target)) {
 		return nil
 	}
 	return fmt.Errorf("source.exclude_branches %q and target.exclude_branches %q differ: "+
 		"extract applies migrate's %d-branch cap after the exclusions, so both must exclude the same branches; "+
 		"set only one of them, or the top-level exclude_branches", source, target, MaxBranchesPerProject)
+}
+
+// patternSet returns a sorted copy of patterns without repeats.
+func patternSet(patterns []string) []string {
+	set := slices.Clone(patterns)
+	slices.Sort(set)
+	return slices.Compact(set)
 }
