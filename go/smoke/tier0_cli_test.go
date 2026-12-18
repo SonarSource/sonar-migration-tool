@@ -381,6 +381,16 @@ func TestTier0_ExitCodeMatrix(t *testing.T) {
 			wantContains: "target.max_number_of_branches",
 		},
 		{
+			// #716: --max_number_of_branches decides the limit, so the file's
+			// source/target mismatch is not an error; the run proceeds to the
+			// (unreachable) source server. Observed: exit 1, not the conflict.
+			name: "transfer_max_number_of_branches_flag_overrides_file_conflict",
+			args: []string{"transfer", "--config", maxBranchesConflictCfg, "--project_key_regexp", "x",
+				"--target_token", "t", "--default_organization", "o", "--max_number_of_branches", "9"},
+			wantExit:     1,
+			wantContains: "127.0.0.1:1",
+		},
+		{
 			name:         "transfer_max_number_of_branches_source_target_conflict",
 			args:         []string{"transfer", "--config", maxBranchesConflictCfg, "--project_key_regexp", "x"},
 			wantExit:     1,

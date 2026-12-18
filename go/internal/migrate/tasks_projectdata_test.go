@@ -1869,7 +1869,7 @@ func TestRecordBranchLimitSkip(t *testing.T) {
 	store := common.NewDataStore(dir)
 	w, _ := store.Writer("importProjectData")
 
-	recordBranchLimitSkip(w, "cloud-proj1", "feature/dropped")
+	recordBranchLimitSkip(w, "cloud-proj1", "feature/dropped", 15)
 
 	items, err := store.ReadAll("importProjectData")
 	if err != nil {
@@ -1890,6 +1890,9 @@ func TestRecordBranchLimitSkip(t *testing.T) {
 	// as Succeeded (#584).
 	if status := extractField(items[0], "status"); status == "skipped" || status == "failed" || status == "success" {
 		t.Errorf("status %q must not be one of the statuses collectProjectData interprets", status)
+	}
+	if got := extractField(items[0], "branch_limit"); got != "15" {
+		t.Errorf("branch_limit: expected 15 (#716), got %q", got)
 	}
 	if !common.ExtractBool(items[0], "branch_limit_exceeded") {
 		t.Error("expected branch_limit_exceeded=true")

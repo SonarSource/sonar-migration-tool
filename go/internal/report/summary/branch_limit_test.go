@@ -68,7 +68,7 @@ func TestCollectProjectData_BranchCapDoesNotDegradeOutcome(t *testing.T) {
 // multiple branches.
 func TestAttachAndRenderBranchLimitSkips_Plural(t *testing.T) {
 	items := []EntityItem{{Name: "Proj A", Detail: "proj-a"}}
-	attachBranchLimitSkips(items, map[string][]string{"proj-a": {"feature/x", "feature/y"}})
+	attachBranchLimitSkips(items, map[string][]string{"proj-a": {"feature/x", "feature/y"}}, 0)
 
 	rendered := successDetails(items[0], false, false, true)
 	for _, want := range []string{
@@ -106,10 +106,26 @@ func TestRenderBranchLimitSkipLine(t *testing.T) {
 // suppressed in predictive reports.
 func TestBranchLimitSkip_RendersInPredictive(t *testing.T) {
 	items := []EntityItem{{Name: "Proj A", Detail: "predict:createProjects:org1:proj-a"}}
-	attachBranchLimitSkips(items, map[string][]string{"predict:createProjects:org1:proj-a": {"feature/dropped"}})
+	attachBranchLimitSkips(items, map[string][]string{"predict:createProjects:org1:proj-a": {"feature/dropped"}}, 0)
 
 	rendered := successDetails(items[0], true /* predictive */, false, true)
 	if !strings.Contains(rendered, "was not migrated: this project has more long-lived branches") {
 		t.Errorf("predictive render missing branch-limit line:\n%s", rendered)
+	}
+}
+
+// #716: the report states the limit that dropped the branches when it is known.
+func TestBranchLimitSkipStatesTheLimit(t *testing.T) {
+	items := []EntityItem{{Detail: "proj-a"}}
+	attachBranchLimitSkips(items, map[string][]string{"proj-a": {"feature/x", "feature/y"}}, 15)
+	_, _, _, _, _, _, payload, _, _ := parseProjectDetailMarkers(items[0].Detail)
+	line := renderBranchLimitSkipLine(payload)
+	for _, want := range []string{"feature/x", "feature/y", "limit of 15 (raise it with max_number_of_branches)"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %q", want, line)
+		}
+	}
+	if strings.Contains(line, "limit=") {
+		t.Errorf("payload prefix leaked into %q", line)
 	}
 }

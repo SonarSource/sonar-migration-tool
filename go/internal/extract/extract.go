@@ -74,7 +74,7 @@ type ExtractConfig struct {
 	// ExcludeBranches holds glob patterns for non-main branches that get no
 	// per-branch data (issues, hotspots, source, SCM, versions, history), the
 	// same patterns migrate's --exclude_branches takes. Extract needs them to
-	// apply migrate's 10-branch cap to the same branches migrate will: a cap
+	// apply migrate's per-project branch cap to the same branches migrate will: a cap
 	// computed before an exclusion could keep a branch migrate then drops, and
 	// drop one it would have kept. The getBranches records themselves stay
 	// complete.

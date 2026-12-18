@@ -409,7 +409,7 @@ type Executor struct {
 	// branches in parallel (#554 follow-up). Without a branch-level bound,
 	// in-flight CE tasks would be the PRODUCT of the two levels — the outer
 	// per-project gate (pollBoundConcurrency, 25 at
-	// --api_max_rate_per_min=1500) times MaxBranchesPerProject (10) = 250,
+	// --api_max_rate_per_min=1500) times the branch limit (default 10) = 250,
 	// roughly ten times the api/ce/task rate budget those 25 were sized to
 	// fit. SlidingWindowLimiter would still enforce the real cap, but only
 	// by queueing the excess inside Wait() — precisely the queue-then-burst

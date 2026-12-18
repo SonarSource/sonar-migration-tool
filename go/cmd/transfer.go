@@ -455,14 +455,16 @@ func loadTransferOverlay(path string) (transferConfigOverlay, error) {
 // loaders extract / migrate use, so transfer accepts every supported
 // shape (flat, command-sectioned, side-sectioned, and the unified
 // source/target shape — #266). The transfer-specific dedicated shape
-// from earlier releases has been retired (#295).
-func loadTransferFileDefaults(path string) (transferConfig, error) {
+// from earlier releases has been retired (#295). limitOverridden is true when
+// --max_number_of_branches is on the command line: it then decides the limit,
+// so a source/target mismatch in the file is not an error (#716).
+func loadTransferFileDefaults(path string, limitOverridden bool) (transferConfig, error) {
 	var cfg transferConfig
-	extractCfg, err := extract.LoadExtractConfigFile(path)
+	extractCfg, err := extract.LoadExtractConfigFileOverridingBranchLimit(path, limitOverridden)
 	if err != nil {
 		return cfg, err
 	}
-	migrateCfg, err := migrate.LoadMigrateConfigFile(path)
+	migrateCfg, err := migrate.LoadMigrateConfigFileOverridingBranchLimit(path, limitOverridden)
 	if err != nil {
 		return cfg, err
 	}
@@ -550,7 +552,7 @@ func resolveTransferConfig(cmd *cobra.Command) (transferConfig, error) {
 
 	configFile, _ := cmd.Flags().GetString(flagConfig)
 	if configFile != "" {
-		loaded, err := loadTransferFileDefaults(configFile)
+		loaded, err := loadTransferFileDefaults(configFile, cmd.Flags().Changed(flagMaxNumberOfBranches))
 		if err != nil {
 			return transferConfig{}, err
 		}

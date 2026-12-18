@@ -199,8 +199,8 @@ func ExcludeBranchesConflict(source, target []string) error {
 		return nil
 	}
 	return fmt.Errorf("source.exclude_branches %q and target.exclude_branches %q differ: "+
-		"extract applies migrate's %d-branch cap after the exclusions, so both must exclude the same branches; "+
-		"set only one of them, or the top-level exclude_branches", source, target, MaxBranchesPerProject)
+		"extract applies migrate's per-project branch cap after the exclusions, so both must exclude the same branches; "+
+		"set only one of them, or the top-level exclude_branches", source, target)
 }
 
 // patternSet returns a sorted copy of patterns without repeats.

@@ -694,6 +694,14 @@ func LoadDefaultOrganizationFromConfigFile(path string) (string, error) {
 // MigrateConfig.Objects via common.ParseObjects (#536); an unrecognized
 // value aborts with an error before any API call is made.
 func LoadMigrateConfigFile(path string) (MigrateConfig, error) {
+	return LoadMigrateConfigFileOverridingBranchLimit(path, false)
+}
+
+// LoadMigrateConfigFileOverridingBranchLimit is LoadMigrateConfigFile for a
+// caller whose command line sets --max_number_of_branches: that flag decides
+// the limit, so differing source/target values in the file are not a conflict
+// (#716).
+func LoadMigrateConfigFileOverridingBranchLimit(path string, limitOverridden bool) (MigrateConfig, error) {
 	shape, err := parseConfigFile(path)
 	if err != nil {
 		return MigrateConfig{}, err
@@ -701,7 +709,7 @@ func LoadMigrateConfigFile(path string) (MigrateConfig, error) {
 	if err := common.ExcludeBranchesConflict(shape.unifiedExcludeBranches()); err != nil {
 		return MigrateConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
-	if err := common.MaxNumberOfBranchesConflict(shape.unifiedMaxNumberOfBranches()); err != nil {
+	if err := common.MaxNumberOfBranchesConflict(shape.unifiedMaxNumberOfBranches()); err != nil && !limitOverridden {
 		return MigrateConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
 	cfg := shape.toMigrateConfig()

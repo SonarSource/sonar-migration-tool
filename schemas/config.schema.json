@@ -84,7 +84,7 @@
     "exclude_branches": {
       "type": ["array", "null"],
       "items": { "type": "string" },
-      "description": "Glob patterns (Go filepath.Match) of non-main branches to skip, in both extract (no per-branch data) and migrate (not imported). The project's main branch is never excluded. Extract applies migrate's 10-branch cap after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
+      "description": "Glob patterns (Go filepath.Match) of non-main branches to skip, in both extract (no per-branch data) and migrate (not imported). The project's main branch is never excluded. Extract applies migrate's per-project branch cap (max_number_of_branches) after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
     },
     "max_number_of_branches": {
       "type": "integer",
@@ -218,7 +218,7 @@
         "exclude_branches": {
           "type": ["array", "null"],
           "items": { "type": "string" },
-          "description": "Overrides the top-level exclude_branches, for extract and migrate alike. Extract applies migrate's 10-branch cap after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
+          "description": "Overrides the top-level exclude_branches, for extract and migrate alike. Extract applies migrate's per-project branch cap (max_number_of_branches) after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
         },
         "max_number_of_branches": {
           "type": ["integer", "null"],
@@ -317,7 +317,7 @@
         "exclude_branches": {
           "type": ["array", "null"],
           "items": { "type": "string" },
-          "description": "Overrides the top-level and source exclude_branches, for extract and migrate alike. Extract applies migrate's 10-branch cap after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
+          "description": "Overrides the top-level and source exclude_branches, for extract and migrate alike. Extract applies migrate's per-project branch cap (max_number_of_branches) after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
         },
         "max_number_of_branches": {
           "type": ["integer", "null"],

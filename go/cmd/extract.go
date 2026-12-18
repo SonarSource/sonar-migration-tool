@@ -143,7 +143,7 @@ func init() {
 	registerPortfolioFlags(extractCmd, "extract")
 	registerPermissionTemplateFlags(f, "Regexp pattern of permission template names to extract (only applies when the permission_templates category is selected), to extract templates in slices. Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"Team-A.*\" matches every template whose name starts with Team-A. Empty means every template is extracted (default). #665.")
 	f.Int(flagMaxNumberOfBranches, 0, fmt.Sprintf(maxNumberOfBranchesUsage, common.DefaultMaxNumberOfBranches)+" Use the same value as migrate's.")
-	f.StringSlice(flagExcludeBranches, nil, "Glob patterns for non-main branches to skip during extract (e.g. feature/*,bugfix/*). Use the same patterns as migrate's --exclude_branches: extract applies migrate's 10-branch-per-project cap, and the cap has to see the same branches migrate does. Branches are still listed by getBranches; only their per-branch data (issues, hotspots, source, SCM, versions, history) is skipped.")
+	f.StringSlice(flagExcludeBranches, nil, "Glob patterns for non-main branches to skip during extract (e.g. feature/*,bugfix/*). Use the same patterns as migrate's --exclude_branches: extract applies migrate's per-project branch cap (max_number_of_branches), and the cap has to see the same branches migrate does. Branches are still listed by getBranches; only their per-branch data (issues, hotspots, source, SCM, versions, history) is skipped.")
 	f.String(flagBranchAnalyzedAfter, "", "Only select branches analyzed on or after this date (YYYY-MM-DD) during extract. The project's main branch is always selected, even when it doesn't meet this date. Omit to select all branches (default). #583")
 }
 

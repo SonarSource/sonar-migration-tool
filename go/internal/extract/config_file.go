@@ -487,6 +487,14 @@ func (s configFileShape) applyFlatShapeTo(cfg *ExtractConfig) {
 // parsed, whether they come from this file or, via cmd/extract.go, the
 // --objects CLI flag (#536).
 func LoadExtractConfigFile(path string) (ExtractConfig, error) {
+	return LoadExtractConfigFileOverridingBranchLimit(path, false)
+}
+
+// LoadExtractConfigFileOverridingBranchLimit is LoadExtractConfigFile for a
+// caller whose command line sets --max_number_of_branches: that flag decides
+// the limit, so differing source/target values in the file are not a conflict
+// (#716).
+func LoadExtractConfigFileOverridingBranchLimit(path string, limitOverridden bool) (ExtractConfig, error) {
 	shape, err := parseConfigFile(path)
 	if err != nil {
 		return ExtractConfig{}, err
@@ -494,7 +502,7 @@ func LoadExtractConfigFile(path string) (ExtractConfig, error) {
 	if err := common.ExcludeBranchesConflict(shape.unifiedExcludeBranches()); err != nil {
 		return ExtractConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
-	if err := common.MaxNumberOfBranchesConflict(shape.unifiedMaxNumberOfBranches()); err != nil {
+	if err := common.MaxNumberOfBranchesConflict(shape.unifiedMaxNumberOfBranches()); err != nil && !limitOverridden {
 		return ExtractConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
 	cfg := shape.toExtractConfig()
