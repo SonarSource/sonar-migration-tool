@@ -129,6 +129,37 @@ const MaxBranchesPerProject = common.MaxBranchesPerProject
 // 0 is not an error: it means "use the default" (#716).
 func ValidateMaxNumberOfBranches(n int) error { return common.ValidateMaxNumberOfBranches(n) }
 
+// resolveBranchLimit returns the per-project branch limit migrate applies,
+// given the configured value (0 = unset) and the limit the extract recorded
+// (0 = none recorded, e.g. an extract from before #716). Extract fetches
+// per-branch data only within its limit, so the two must agree (#716):
+//   - nothing recorded: the configured value, or the default;
+//   - configured value unset: the extract's;
+//   - configured value above the extract's: an error, because migrate would
+//     keep branches that have no extracted data (re-extract with the larger
+//     limit, or lower this one);
+//   - configured value below the extract's: honoured, with a warning.
+func resolveBranchLimit(configured, recorded int, logger *slog.Logger) (int, error) {
+	switch {
+	case recorded <= 0:
+		return configured, nil
+	case configured <= 0:
+		if recorded != common.DefaultMaxNumberOfBranches {
+			logger.Info("using the branch limit the extract recorded", "max_number_of_branches", recorded)
+		}
+		return recorded, nil
+	case configured > recorded:
+		return 0, fmt.Errorf("max_number_of_branches is %d but the extract only fetched data for %d branches per project: "+
+			"branches %d to %d would be migrated without issues, hotspots or source. "+
+			"Re-run extract with --max_number_of_branches %d, or migrate with --max_number_of_branches %d (or unset)",
+			configured, recorded, recorded+1, configured, configured, recorded)
+	case configured < recorded:
+		logger.Warn("max_number_of_branches is below the limit the extract used; branches over it are extracted but not migrated",
+			"configured", configured, "extract", recorded)
+	}
+	return configured, nil
+}
+
 // MigrateConfig holds all parameters for a migrate run.
 type MigrateConfig struct {
 	Token         string
@@ -679,7 +710,7 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 		UnsupportedLanguages:            cfg.UnsupportedLanguages,
 		FastSync:                        cfg.FastSync,
 		MaxIssueComments:                cfg.MaxIssueComments,
-		MaxNumberOfBranches:             cfg.MaxNumberOfBranches,
+		MaxNumberOfBranches:             mp.BranchLimit,
 		ProjectKeyPattern:               cfg.ProjectKeyPattern,
 		Objects:                         cfg.Objects,
 		ProjectKeyRe:                    projectKeyRe,
@@ -893,6 +924,9 @@ type migratePlan struct {
 	RunDir   string
 	Registry map[string]*TaskDef
 	Plan     [][]string
+	// BranchLimit is the per-project branch limit for the run, agreed with the
+	// extract (see resolveBranchLimit, #716).
+	BranchLimit int
 }
 
 // prepareMigratePlan resolves the extract mapping, creates the run
@@ -902,6 +936,12 @@ func prepareMigratePlan(cfg MigrateConfig, logger *slog.Logger) (*migratePlan, e
 	mapping, err := structure.GetUniqueExtracts(cfg.ExportDirectory)
 	if err != nil {
 		return nil, fmt.Errorf("scanning extracts: %w", err)
+	}
+	// Agreed with the extract before the run directory is created, so a
+	// mismatch leaves nothing behind (#716).
+	branchLimit, err := resolveBranchLimit(cfg.MaxNumberOfBranches, structure.RecordedBranchLimit(cfg.ExportDirectory, mapping), logger)
+	if err != nil {
+		return nil, err
 	}
 
 	edition := common.Edition(cfg.Edition)
@@ -972,12 +1012,13 @@ func prepareMigratePlan(cfg MigrateConfig, logger *slog.Logger) (*migratePlan, e
 	}
 
 	return &migratePlan{
-		Mapping:  mapping,
-		Edition:  edition,
-		RunID:    runID,
-		RunDir:   runDir,
-		Registry: registry,
-		Plan:     plan,
+		BranchLimit: branchLimit,
+		Mapping:     mapping,
+		Edition:     edition,
+		RunID:       runID,
+		RunDir:      runDir,
+		Registry:    registry,
+		Plan:        plan,
 	}, nil
 }
 

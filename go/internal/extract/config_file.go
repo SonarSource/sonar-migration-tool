@@ -104,6 +104,12 @@ type configFileShape struct {
 
 	// Shape 2 (command-sectioned).
 	Extract *configFileShape `json:"extract"`
+	// Migrate is read only for its max_number_of_branches: in a
+	// command-sectioned config it applies to extract too when the "extract"
+	// section sets none, so both commands use the same limit (#716).
+	Migrate *struct {
+		MaxNumberOfBranches int `json:"max_number_of_branches"`
+	} `json:"migrate"`
 
 	// Shape 3 (side-sectioned). The SonarCloud side of
 	// migration-config.example.json is ignored — extract only consumes
@@ -203,6 +209,10 @@ type settingsBlock struct {
 	ExportDirectory string `json:"export_directory"`
 	Concurrency     int    `json:"concurrency"`
 	Timeout         int    `json:"timeout"`
+	// MaxNumberOfBranches is read by extract too, so a side-sectioned config
+	// whose settings block sets the limit gives extract and migrate the same
+	// value (#716).
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 }
 
 func parseConfigFile(path string) (configFileShape, error) {
@@ -370,6 +380,7 @@ func (s configFileShape) applyLegacySonarQubeShapeTo(cfg *ExtractConfig) {
 		cfg.ExportDirectory = s.Settings.ExportDirectory
 		cfg.Concurrency = s.Settings.Concurrency
 		cfg.Timeout = s.Settings.Timeout
+		cfg.MaxNumberOfBranches = s.Settings.MaxNumberOfBranches
 	}
 	cfg.SkipProjectDataMigration = s.SkipProjectDataMigration
 	cfg.SkipIssueSync = s.SkipIssueSync
@@ -377,7 +388,9 @@ func (s configFileShape) applyLegacySonarQubeShapeTo(cfg *ExtractConfig) {
 	cfg.ProjectKey = common.ResolveDeprecatedProjectKey(s.ProjectKey, s.ProjectKeyRegexp)
 	cfg.BranchRegexp = s.BranchRegexp
 	cfg.ExcludeBranches = s.ExcludeBranches
-	cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	if s.MaxNumberOfBranches != 0 {
+		cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	}
 	cfg.PortfolioKeyRegexp = s.PortfolioKeyRegexp
 	cfg.PortfolioNameRegexp = s.PortfolioNameRegexp
 	cfg.GroupNameRegexp = s.GroupNameRegexp
@@ -419,6 +432,8 @@ func (s configFileShape) applySectionedShapeTo(cfg *ExtractConfig) {
 	}
 	if s.MaxNumberOfBranches != 0 {
 		cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	} else if cfg.MaxNumberOfBranches == 0 && s.Migrate != nil {
+		cfg.MaxNumberOfBranches = s.Migrate.MaxNumberOfBranches
 	}
 	// #666: an outer pair wins as a whole over the nested one.
 	if s.PortfolioKeyRegexp != "" || s.PortfolioNameRegexp != "" {

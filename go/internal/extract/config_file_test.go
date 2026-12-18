@@ -785,3 +785,46 @@ func TestLoadExtractConfigFileMaxNumberOfBranchesConflict(t *testing.T) {
 		t.Fatalf("want a max_number_of_branches conflict error, got %v", err)
 	}
 }
+
+// #716: a limit set where only migrate used to read it still reaches extract,
+// so the two commands run with the same value from one config file.
+func TestLoadExtractConfigFileMaxNumberOfBranchesSharedShapes(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       int
+	}{
+		{"sonarqube + settings", `{"sonarqube":{"url":"u","token":"t"},"settings":{"max_number_of_branches":25}}`, 25},
+		{"sonarqube + settings, top-level wins", `{"max_number_of_branches":30,"sonarqube":{"url":"u","token":"t"},"settings":{"max_number_of_branches":25}}`, 30},
+		{"command-sectioned: migrate section only", `{"extract":{"url":"u","token":"t"},"migrate":{"max_number_of_branches":18}}`, 18},
+		{"command-sectioned: own section wins", `{"extract":{"url":"u","token":"t","max_number_of_branches":6},"migrate":{"max_number_of_branches":18}}`, 6},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "cfg.json")
+			if err := os.WriteFile(path, []byte(c.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadExtractConfigFile(path)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if cfg.MaxNumberOfBranches != c.want {
+				t.Errorf("MaxNumberOfBranches = %d, want %d", cfg.MaxNumberOfBranches, c.want)
+			}
+		})
+	}
+}
+
+func TestWriteMetadataFileRecordsMaxNumberOfBranches(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeMetadataFile(dir, extractMeta{URL: "http://x", MaxNumberOfBranches: 17}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "extract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"max_number_of_branches": 17`) {
+		t.Errorf("extract.json does not record the limit:\n%s", data)
+	}
+}

@@ -431,6 +431,7 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 		GroupNameRegexp:     cfg.GroupNameRegexp,
 		// #665
 		PermissionTemplateRegexp: cfg.PermissionTemplateRegexp,
+		MaxNumberOfBranches:      common.ResolveMaxNumberOfBranches(cfg.MaxNumberOfBranches),
 	}
 	if err := writeMetadataFile(extractDir, meta); err != nil {
 		return nil, err
@@ -823,6 +824,10 @@ type extractMeta struct {
 	GroupNameRegexp string
 	// PermissionTemplateRegexp records the permission template slice (#665).
 	PermissionTemplateRegexp string
+	// MaxNumberOfBranches is the effective per-project branch limit this run
+	// extracted per-branch data for (#716). Migrate reads it back so it never
+	// keeps a branch extract did not extract.
+	MaxNumberOfBranches int
 }
 
 func writeMetadataFile(dir string, m extractMeta) error {
@@ -859,6 +864,9 @@ func writeMetadataFile(dir string, m extractMeta) error {
 	}
 	if m.PermissionTemplateRegexp != "" {
 		meta["permission_template_regexp"] = m.PermissionTemplateRegexp
+	}
+	if m.MaxNumberOfBranches > 0 {
+		meta["max_number_of_branches"] = m.MaxNumberOfBranches
 	}
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {

@@ -788,12 +788,17 @@ func assertPartialExtractMeta(t *testing.T, runDir, projectKey string) {
 		return
 	}
 	var meta struct {
-		Partial     bool     `json:"partial"`
-		ProjectKeys []string `json:"project_keys"`
+		Partial             bool     `json:"partial"`
+		ProjectKeys         []string `json:"project_keys"`
+		MaxNumberOfBranches int      `json:"max_number_of_branches"`
 	}
 	if err := json.Unmarshal(data, &meta); err != nil {
 		t.Errorf("parsing extract.json: %v", err)
 		return
+	}
+	// #716: the effective branch limit is recorded so migrate applies the same one.
+	if meta.MaxNumberOfBranches != 10 {
+		t.Errorf("extract.json: max_number_of_branches = %d, want the default 10", meta.MaxNumberOfBranches)
 	}
 	if !meta.Partial {
 		t.Errorf("extract.json: partial = false, want true for an extract limited by --project_key_regexp")

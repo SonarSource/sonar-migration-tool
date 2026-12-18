@@ -1394,3 +1394,22 @@ func TestLoadMigrateConfigFileMaxNumberOfBranchesConflict(t *testing.T) {
 		t.Fatalf("want a max_number_of_branches conflict error, got %v", err)
 	}
 }
+
+// #716: a limit set only in the "extract" section of a command-sectioned
+// config still reaches migrate, so both commands use the same value.
+func TestLoadMigrateConfigFileMaxNumberOfBranchesFromExtractSection(t *testing.T) {
+	cfg, err := LoadMigrateConfigFile(writeConfigFixture(t, `{"extract":{"max_number_of_branches":18},"migrate":{"url":"u","token":"t"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxNumberOfBranches != 18 {
+		t.Errorf("MaxNumberOfBranches = %d, want 18", cfg.MaxNumberOfBranches)
+	}
+	cfg, err = LoadMigrateConfigFile(writeConfigFixture(t, `{"extract":{"max_number_of_branches":18},"migrate":{"url":"u","token":"t","max_number_of_branches":6}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxNumberOfBranches != 6 {
+		t.Errorf("own section must win: got %d, want 6", cfg.MaxNumberOfBranches)
+	}
+}

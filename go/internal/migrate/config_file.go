@@ -129,6 +129,12 @@ type configFileShape struct {
 
 	// Shape 2 (command-sectioned).
 	Migrate *configFileShape `json:"migrate"`
+	// Extract is read only for its max_number_of_branches: in a
+	// command-sectioned config it applies to migrate too when the "migrate"
+	// section sets none, so both commands use the same limit (#716).
+	Extract *struct {
+		MaxNumberOfBranches int `json:"max_number_of_branches"`
+	} `json:"extract"`
 
 	// Shape 3 (side-sectioned). sonarqube + extract blocks are ignored —
 	// migrate/reset only consume SonarCloud-side values.
@@ -523,6 +529,8 @@ func (s configFileShape) commandSectionedMigrateConfig() MigrateConfig {
 	// #716: and for max_number_of_branches.
 	if s.MaxNumberOfBranches != 0 {
 		cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	} else if cfg.MaxNumberOfBranches == 0 && s.Extract != nil {
+		cfg.MaxNumberOfBranches = s.Extract.MaxNumberOfBranches
 	}
 	// #666: the outer portfolio regexp pair wins as a whole when set.
 	applyPortfolioOuterOverride(&cfg, s)
