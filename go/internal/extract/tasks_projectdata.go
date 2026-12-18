@@ -664,7 +664,7 @@ func forEachProjectBranch(ctx context.Context, e *Executor, taskName string,
 		return fmt.Errorf("%s: reading branches: %w", taskName, err)
 	}
 
-	branchMap := buildBranchMap(branches, e.BranchAnalyzedAfter, e.ExcludeBranches, e.Logger, &e.branchCapLogged)
+	branchMap := buildBranchMap(branches, e.BranchAnalyzedAfter, e.ExcludeBranches, e.Logger, &e.branchCapLogged, e.MaxNumberOfBranches)
 
 	w, err := e.Store.Writer(taskName)
 	if err != nil {
@@ -731,15 +731,16 @@ func iterateBranches(ctx context.Context, e *Executor, w *ChunkWriter,
 // buildBranchMap selects, per project, the branches that get per-branch data,
 // by the same pipeline migrate applies, in the same order: the main branch
 // first, --exclude_branches, --branch_analyzed_after (--branch_regexp was
-// applied when getBranches was written), then the 10-branch cap with its
-// priority order (#584). Doing the cap here means extract never fetches files,
+// applied when getBranches was written), then the per-project branch cap
+// (max_number_of_branches, default 10, #716) with its priority order (#584). Doing the cap here means extract never fetches files,
 // issues or blame for a branch migrate will drop. Both sides share
 // common.ExcludeBranchesByGlob, SelectBranchesAnalyzedAfter and
 // CapBranchesBy, so they cannot disagree on which branches survive.
 //
 // Every per-branch task calls this, so capLogged (when non-nil) keeps the cap
 // INFO line to one per project per run instead of one per task.
-func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []string, logger *slog.Logger, capLogged *sync.Map) map[string][]string {
+func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []string, logger *slog.Logger, capLogged *sync.Map, maxBranches int) map[string][]string {
+	maxBranches = common.ResolveMaxNumberOfBranches(maxBranches)
 	metaByProject := groupBranchMeta(branches)
 	result := make(map[string][]string, len(metaByProject))
 	for projectKey, metas := range metaByProject {
@@ -753,8 +754,8 @@ func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []str
 		}
 		// Back to the order the branches came in, as migrate does, so the cap
 		// sees exactly the list migrate's does.
-		kept, dropped := common.CapBranchesBy(keepInOrder(metas, res.Kept), common.MaxBranchesPerProject, branchDateView)
-		logBranchCap(logger, capLogged, projectKey, len(kept), dropped)
+		kept, dropped := common.CapBranchesBy(keepInOrder(metas, res.Kept), maxBranches, branchDateView)
+		logBranchCap(logger, capLogged, projectKey, len(kept), dropped, maxBranches)
 		for _, b := range kept {
 			result[projectKey] = append(result[projectKey], b.Name)
 		}
@@ -793,7 +794,7 @@ func keepInOrder(metas, kept []common.BranchDateInfo) []common.BranchDateInfo {
 
 // logBranchCap logs, once per project when capLogged is non-nil, which
 // branches the cap dropped. It does nothing when nothing was dropped.
-func logBranchCap(logger *slog.Logger, capLogged *sync.Map, projectKey string, kept int, dropped []common.BranchDateInfo) {
+func logBranchCap(logger *slog.Logger, capLogged *sync.Map, projectKey string, kept int, dropped []common.BranchDateInfo, limit int) {
 	if len(dropped) == 0 || logger == nil || !firstCapLog(capLogged, projectKey) {
 		return
 	}
@@ -803,7 +804,7 @@ func logBranchCap(logger *slog.Logger, capLogged *sync.Map, projectKey string, k
 	}
 	logger.Info("branch cap: not extracting per-branch data for branches migrate will not migrate",
 		"project", projectKey, "kept", kept, "dropped", len(dropped),
-		"droppedBranches", strings.Join(names, ","), "limit", common.MaxBranchesPerProject)
+		"droppedBranches", strings.Join(names, ","), "limit", limit)
 }
 
 // firstCapLog reports whether the cap line for projectKey has not been logged

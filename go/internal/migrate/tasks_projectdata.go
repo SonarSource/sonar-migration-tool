@@ -161,7 +161,7 @@ func resolveProjectBranches(e *Executor, w *common.ChunkWriter, cloudKey, server
 	}
 
 	var dropped []branchInfo
-	sqBranches, dropped = capBranches(sqBranches, MaxBranchesPerProject)
+	sqBranches, dropped = capBranches(sqBranches, e.branchLimit())
 	for _, d := range dropped {
 		recordBranchLimitSkip(w, cloudKey, d.Name)
 	}
@@ -1280,7 +1280,13 @@ func matchesAnyGlob(name string, patterns []string) bool {
 // isPriorityBranchName — see common.IsPriorityBranchName.
 func isPriorityBranchName(name string) bool { return common.IsPriorityBranchName(name) }
 
-// capBranches enforces MaxBranchesPerProject (#584): a hard safeguard on
+// branchLimit is the per-project branch cap in force for this run: the
+// configured max_number_of_branches (#716), or the default when unset.
+func (e *Executor) branchLimit() int {
+	return common.ResolveMaxNumberOfBranches(e.MaxNumberOfBranches)
+}
+
+// capBranches enforces the per-project branch limit (#584, #716): a safeguard on
 // how many long-lived branches one project migrates, regardless of how
 // many survive main-first sorting and glob/regexp/date filtering upstream.
 //

@@ -119,14 +119,15 @@ func ValidateMaxIssueComments(n int) error {
 	return nil
 }
 
-// MaxBranchesPerProject is the hard cap on the number of long-lived
-// branches migrated per project (#584) — a safeguard against projects with
-// too many branches (little branch housekeeping, or a branch selection
-// filter that casts too wide a net) making a migrate/transfer run too slow
-// and putting too much API pressure on SonarQube Cloud. Not user-facing by
-// design: a single constant, easy to revisit in one place. Extract applies the
-// same cap, so it does not fetch data for branches migrate would drop.
+// MaxBranchesPerProject is the default cap on the number of long-lived
+// branches migrated per project (#584), used when max_number_of_branches is
+// unset (#716). Extract applies the same limit, so it does not fetch data for
+// branches migrate would drop.
 const MaxBranchesPerProject = common.MaxBranchesPerProject
+
+// ValidateMaxNumberOfBranches rejects a negative --max_number_of_branches.
+// 0 is not an error: it means "use the default" (#716).
+func ValidateMaxNumberOfBranches(n int) error { return common.ValidateMaxNumberOfBranches(n) }
 
 // MigrateConfig holds all parameters for a migrate run.
 type MigrateConfig struct {
@@ -299,6 +300,12 @@ type MigrateConfig struct {
 	// resolves to DefaultMaxIssueComments; values above MaxAllowedIssueComments
 	// are rejected by ValidateMaxIssueComments at the CLI layer.
 	MaxIssueComments int
+
+	// MaxNumberOfBranches caps the long-lived branches migrated per project
+	// (#584, #716). 0 resolves to MaxBranchesPerProject (10); negative values
+	// are rejected by ValidateMaxNumberOfBranches. Extract applies the same
+	// limit (see extract.ExtractConfig.MaxNumberOfBranches).
+	MaxNumberOfBranches int
 
 	// BranchAnalyzedAfter is the raw --branch_analyzed_after value (or the
 	// resolved target.branch_analyzed_after / top-level branch_analyzed_after
@@ -483,6 +490,10 @@ type Executor struct {
 	// MaxIssueComments — see MigrateConfig.MaxIssueComments (#571).
 	MaxIssueComments int
 
+	// MaxNumberOfBranches — see MigrateConfig.MaxNumberOfBranches (#716).
+	// Read through branchLimit(), which falls back to the default on zero.
+	MaxNumberOfBranches int
+
 	// BranchAnalyzedAfter — see MigrateConfig.BranchAnalyzedAfter (#583).
 	// Nil means no filter: every branch is selected.
 	BranchAnalyzedAfter *time.Time
@@ -508,6 +519,9 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 	// MigrateConfig directly (e.g. the GUI wizard) reach RunMigrate without
 	// going through that check.
 	if err := ValidateMaxIssueComments(cfg.MaxIssueComments); err != nil {
+		return "", err
+	}
+	if err := ValidateMaxNumberOfBranches(cfg.MaxNumberOfBranches); err != nil {
 		return "", err
 	}
 
@@ -665,6 +679,7 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 		UnsupportedLanguages:            cfg.UnsupportedLanguages,
 		FastSync:                        cfg.FastSync,
 		MaxIssueComments:                cfg.MaxIssueComments,
+		MaxNumberOfBranches:             cfg.MaxNumberOfBranches,
 		ProjectKeyPattern:               cfg.ProjectKeyPattern,
 		Objects:                         cfg.Objects,
 		ProjectKeyRe:                    projectKeyRe,

@@ -1212,8 +1212,8 @@ func collectProjectData(store *common.DataStore) map[string]projectDataOutcome {
 			result[key] = projectDataOutcome{
 				State: "skipped",
 				Reason: "Every branch was dropped by the per-project branch limit, no project data migrated — " +
-					"this project has more long-lived branches than the migration's hard limit of " +
-					strconv.Itoa(migrate.MaxBranchesPerProject),
+					"this project has more long-lived branches than the migration's limit " +
+					"(raise it with max_number_of_branches)",
 			}
 		// Only branches whose data was purged (#565), none migrated: no data
 		// reached the target for the project.

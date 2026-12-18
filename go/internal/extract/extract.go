@@ -79,6 +79,11 @@ type ExtractConfig struct {
 	// drop one it would have kept. The getBranches records themselves stay
 	// complete.
 	ExcludeBranches []string
+	// MaxNumberOfBranches is the per-project branch limit extract applies
+	// before fetching per-branch data (#716): the same value, and the same
+	// selection, as migrate's. 0 resolves to common.DefaultMaxNumberOfBranches;
+	// negative values are rejected by common.ValidateMaxNumberOfBranches.
+	MaxNumberOfBranches int
 	// PortfolioKeyRegexp / PortfolioNameRegexp, when non-empty, limit which
 	// portfolios get extracted: the getPortfolios task writes only matching
 	// portfolios, so getPortfolioDetails and getPortfolioProjects (which
@@ -167,6 +172,8 @@ type Executor struct {
 
 	// ExcludeBranches — see ExtractConfig.
 	ExcludeBranches []string
+	// MaxNumberOfBranches — see ExtractConfig (#716).
+	MaxNumberOfBranches int
 	// branchCapLogged records the projects whose branch-cap INFO line was
 	// already logged, so the per-branch tasks log it once per project.
 	branchCapLogged sync.Map
@@ -473,6 +480,9 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 	}
 	executor.BranchAnalyzedAfter = branchAnalyzedAfter
 	executor.ExcludeBranches = cfg.ExcludeBranches
+	// Validated by the CLI layer (common.ValidateMaxNumberOfBranches); a
+	// negative value reaching here resolves to the default.
+	executor.MaxNumberOfBranches = cfg.MaxNumberOfBranches
 	executor.PortfolioFilter = portfolioFilter
 
 	// Truncation tracking (#574). The observer is installed on the raw

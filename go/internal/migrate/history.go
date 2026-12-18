@@ -172,7 +172,7 @@ func historyEligibleBranches(e *Executor, serverURL, serverKey string) []branchI
 	branches = filterBranches(branches, e.ExcludeBranches)
 	branches = filterBranchesByRegexp(branches, e.BranchRe)
 	branches, _, _ = filterBranchesByAnalyzedAfter(branches, e.BranchAnalyzedAfter)
-	branches, _ = capBranches(branches, MaxBranchesPerProject)
+	branches, _ = capBranches(branches, e.branchLimit())
 	return branches
 }
 

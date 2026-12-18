@@ -1478,8 +1478,8 @@ func renderBranchLimitSkipLine(payload string) string {
 		noun, verb = "Branches", "were"
 	}
 	return fmt.Sprintf(
-		"%s %s %s not migrated: this project has more long-lived branches than the migration's hard limit of %d.",
-		noun, strings.Join(branches, ", "), verb, migrate.MaxBranchesPerProject)
+		"%s %s %s not migrated: this project has more long-lived branches than the migration's limit (raise it with max_number_of_branches).",
+		noun, strings.Join(branches, ", "), verb)
 }
 
 // renderDroppedUserPermsLine turns a |userPerms:N marker payload into

@@ -86,6 +86,12 @@
       "items": { "type": "string" },
       "description": "Glob patterns (Go filepath.Match) of non-main branches to skip, in both extract (no per-branch data) and migrate (not imported). The project's main branch is never excluded. Extract applies migrate's 10-branch cap after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
     },
+    "max_number_of_branches": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 10,
+      "description": "Max number of long-lived branches extracted and migrated per project (default 10; 0 means the default; negative values are rejected). Applies to both extract and migrate with the same value and the same selection: when a project has more, main/master/develop are kept first, then release branches, then the rest, most recently analyzed first within each tier. Migration time grows roughly linearly with the number of branches. Resolved as target.max_number_of_branches, else source.max_number_of_branches, else this field; a file whose source and target set different non-zero values is rejected. Issue #716."
+    },
     "group_name_regexp": {
       "type": ["string", "null"],
       "description": "Regexp pattern of user group names to extract / migrate, implicitly anchored (^...$); a plain name matches only itself. Lets groups be processed in slices on instances with a very large number of them. Applies to both source (extract) and target (migrate) unless overridden by source.group_name_regexp / target.group_name_regexp. The built-in groups (the Anyone pseudo-group and sonar-users, granted as Members on SonarQube Cloud) are always in scope, so every slice keeps their permissions. Omit to process every group (default). Issue #669."
@@ -214,6 +220,11 @@
           "items": { "type": "string" },
           "description": "Overrides the top-level exclude_branches, for extract and migrate alike. Extract applies migrate's 10-branch cap after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
         },
+        "max_number_of_branches": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Overrides the top-level max_number_of_branches, for extract and migrate alike. Source and target must not set different non-zero values. Issue #716."
+        },
         "group_name_regexp": {
           "type": ["string", "null"],
           "description": "Overrides the top-level group_name_regexp for extract. Regexp pattern of user group names to extract, implicitly anchored (^...$). Issue #669."
@@ -307,6 +318,11 @@
           "type": ["array", "null"],
           "items": { "type": "string" },
           "description": "Overrides the top-level and source exclude_branches, for extract and migrate alike. Extract applies migrate's 10-branch cap after the exclusions, so extract and migrate resolve this field with one rule: target.exclude_branches, else source.exclude_branches, else the top-level exclude_branches. A file whose source and target set different patterns is rejected. Issue #737."
+        },
+        "max_number_of_branches": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Overrides the top-level and source max_number_of_branches, for extract and migrate alike. Source and target must not set different non-zero values. Issue #716."
         },
         "group_name_regexp": {
           "type": ["string", "null"],

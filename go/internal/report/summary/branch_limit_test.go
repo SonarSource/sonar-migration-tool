@@ -75,7 +75,7 @@ func TestAttachAndRenderBranchLimitSkips_Plural(t *testing.T) {
 		"Branches",
 		"feature/x",
 		"feature/y",
-		"were not migrated: this project has more long-lived branches than the migration's hard limit of 10.",
+		"were not migrated: this project has more long-lived branches than the migration's limit (raise it with max_number_of_branches).",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("missing %q in:\n%s", want, rendered)

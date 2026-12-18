@@ -58,6 +58,8 @@ const (
 	flagBranchRegexp         = "branch_regexp"
 	flagUnsupportedLanguages = "unsupported_languages"
 	flagMaxIssueComments     = "max_issue_comments"
+	// flagMaxNumberOfBranches — #716: per-project cap on extracted and migrated branches.
+	flagMaxNumberOfBranches = "max_number_of_branches"
 	// #554 — PoC project-history migration flags.
 	flagMigrateHistory = "migrate_history"
 	// flagUseSLBForReferenceBranchNewCode — #655.
@@ -254,6 +256,7 @@ func init() {
 	f.Bool(flagUseSLBForReferenceBranchNewCode, false, useSLBFlagUsage+" (maps to use_slb_for_reference_branch_new_code)")
 	f.Int(flagHistoryMaxPoints, 0, "Max historical snapshots migrated per branch (not per project — each migrated branch gets its own cap) when --"+flagMigrateHistory+" is set (default: no cap, every analysis is a candidate). Pass a positive number to bound it. (maps to history_max_points)")
 	f.Int(flagHistoryMinIntervalDays, extract.HistoryUnset, "Minimum spacing, in days, enforced between two migrated historical snapshots of the same branch when --"+flagMigrateHistory+" is set (default 0 — no spacing rule, every analysis in the source history becomes a candidate). (maps to history_min_interval_days)")
+	f.Int(flagMaxNumberOfBranches, 0, fmt.Sprintf(maxNumberOfBranchesUsage, common.DefaultMaxNumberOfBranches))
 	f.Int(flagMaxIssueComments, 0, fmt.Sprintf("Max most-recent source comments replayed onto each migrated issue/hotspot (default %d, max %d) — reduces "+scCloudName+" API pressure on long comment threads (#571). (maps to max_issue_comments)", migrate.DefaultMaxIssueComments, migrate.MaxAllowedIssueComments))
 	f.String(flagBranchAnalyzedAfter, "", "Only select branches analyzed on or after this date (YYYY-MM-DD), applied to both source (extract) and target (migrate) phases at once (maps to both source.branch_analyzed_after and target.branch_analyzed_after; use the config file to set them independently). The project's main branch is always selected, even when it doesn't meet this date. #583")
 }
@@ -296,6 +299,7 @@ type transferConfig struct {
 	unsupportedLanguages string
 	fastSync             bool
 	maxIssueComments     int
+	maxNumberOfBranches  int
 	// #554 — PoC project-history migration.
 	migrateHistory bool
 	// useSLBForReferenceBranchNewCode — #655.
@@ -509,6 +513,12 @@ func loadTransferFileDefaults(path string) (transferConfig, error) {
 	cfg.unsupportedLanguages = migrateCfg.UnsupportedLanguages
 	cfg.fastSync = migrateCfg.FastSync
 	cfg.maxIssueComments = migrateCfg.MaxIssueComments
+	// #716 — one limit for both phases, so extract never skips a branch
+	// migrate would keep (nor extracts one migrate would drop).
+	cfg.maxNumberOfBranches = migrateCfg.MaxNumberOfBranches
+	if cfg.maxNumberOfBranches == 0 {
+		cfg.maxNumberOfBranches = extractCfg.MaxNumberOfBranches
+	}
 	// #554 — the two bounds exist only on the extract side (they bound the
 	// source-side API calls extract makes). migrate_history, though, can be
 	// set in two places: the top-level plain bool the extract loader reads,
@@ -589,6 +599,7 @@ func resolveTransferConfig(cmd *cobra.Command) (transferConfig, error) {
 	applyFlagString(cmd, flagUnsupportedLanguages, &cfg.unsupportedLanguages)
 	applyFlagBool(cmd, flagFastSync, &cfg.fastSync)
 	applyFlagInt(cmd, flagMaxIssueComments, &cfg.maxIssueComments)
+	applyFlagInt(cmd, flagMaxNumberOfBranches, &cfg.maxNumberOfBranches)
 	// --migrate_history is one-way, same semantics as --skip_project_data_migration. #554.
 	if cmd.Flags().Changed(flagMigrateHistory) {
 		v, _ := cmd.Flags().GetBool(flagMigrateHistory)
@@ -660,6 +671,9 @@ func validateTransferConfig(cfg transferConfig) error {
 	// clamping it deep inside the issue/hotspot sync.
 	if err := migrate.ValidateMaxIssueComments(cfg.maxIssueComments); err != nil {
 		return fmt.Errorf("--%s: %w", flagMaxIssueComments, err)
+	}
+	if err := common.ValidateMaxNumberOfBranches(cfg.maxNumberOfBranches); err != nil {
+		return fmt.Errorf("--%s: %w", flagMaxNumberOfBranches, err)
 	}
 	if err := validateAPIMaxRatePerMin(cfg.targetAPIMaxRatePerMin); err != nil {
 		return err
@@ -814,6 +828,8 @@ func runTransferExtract(ctx context.Context, cfg transferConfig) (projectKeys, s
 		Insecure:        cfg.insecure,
 		BranchRegexp:    cfg.sourceBranchRegexp,
 		ExcludeBranches: cfg.excludeBranches,
+		// #716 — same branch limit as the migrate phase.
+		MaxNumberOfBranches: cfg.maxNumberOfBranches,
 		// Transfer extracts the project's issues and hotspots so the
 		// downstream migrate phase can replay them. Only skipped when
 		// the operator opts out of project-data migration entirely
@@ -998,6 +1014,7 @@ func transferMigrateConfig(cfg transferConfig, projectKeys []string) migrate.Mig
 		ProjectKeyPattern:        cfg.projectKeyPattern,
 		MigrateHistory:           cfg.migrateHistory,
 		MaxIssueComments:         cfg.maxIssueComments,
+		MaxNumberOfBranches:      cfg.maxNumberOfBranches,
 		// #655
 		UseSLBForReferenceBranchNewCode: cfg.useSLBForReferenceBranchNewCode,
 		// #583 — a no-op unless set; independent of the source-side cutoff.
@@ -1014,3 +1031,10 @@ func emitReports(exportDir, runID string) {
 	fmt.Printf("PDF summary report: %s\n", pdfPath)
 	fmt.Printf("Markdown summary report: %s\n", mdPath)
 }
+
+// maxNumberOfBranchesUsage is the shared --max_number_of_branches help text
+// (#716); %d is common.DefaultMaxNumberOfBranches.
+const maxNumberOfBranchesUsage = "Max number of long-lived branches extracted and migrated per project (default %d; 0 = default). " +
+	"When a project has more, main/master/develop are kept first, then release branches (Release*), then the rest, " +
+	"most recently analyzed first within each tier; the others are neither extracted nor migrated. " +
+	"Migration time grows roughly linearly with the number of branches. (maps to max_number_of_branches)"

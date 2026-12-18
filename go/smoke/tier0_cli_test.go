@@ -65,7 +65,7 @@ var commandFlags = map[string][]string{
 		"--branch_analyzed_after", "--branch_regexp", "--cert_password",
 		"--concurrency", "--config", "--exclude_branches", "--export_directory", "--extract_id",
 		"--extract_type", "--group_name_regexp", "--history_max_points", "--history_min_interval_days",
-		"--insecure", "--key_file_path", "--migrate_history", "--objects",
+		"--insecure", "--key_file_path", "--max_number_of_branches", "--migrate_history", "--objects",
 		"--pem_file_path", "--permission_template_regexp", "--portfolio_key_regexp",
 		"--portfolio_name_regexp", "--project_key_regexp", "--pt_regexp",
 		"--skip_issue_sync",
@@ -78,7 +78,7 @@ var commandFlags = map[string][]string{
 		"--api_max_rate_per_min", "--branch_analyzed_after", "--branch_regexp",
 		"--concurrency", "--config", "--default_organization", "--edition",
 		"--enterprise_key", "--exclude_branches", "--export_directory",
-		"--fast_sync", "--force", "--group_name_regexp", "--migrate_history", "--objects",
+		"--fast_sync", "--force", "--group_name_regexp", "--max_number_of_branches", "--migrate_history", "--objects",
 		"--permission_template_regexp", "--portfolio_key_regexp",
 		"--portfolio_name_regexp", "--project_data_build_concurrency",
 		"--project_key_regexp", "--project_key_pattern", "--pt_regexp",
@@ -109,7 +109,7 @@ var commandFlags = map[string][]string{
 		"--cert_password", "--concurrency", "--config", "--default_organization",
 		"--edition", "--enterprise_key", "--exclude_branches", "--export_dir",
 		"--fast_sync", "--history_max_points", "--history_min_interval_days",
-		"--insecure", "--key_file_path", "--migrate_history", "--pem_file_path",
+		"--insecure", "--key_file_path", "--max_number_of_branches", "--migrate_history", "--pem_file_path",
 		"--project_key_regexp", "--project_key_pattern", "--skip_issue_sync",
 		"--skip_project_data_migration", "--source_token", "--source_url",
 		"--target_token", "--target_url", "--timeout", "--unsupported_languages",
@@ -334,12 +334,58 @@ func TestTier0_ExitCodeMatrix(t *testing.T) {
 		t.Fatalf("writing config: %v", err)
 	}
 
+	// #716: source and target set different max_number_of_branches, so extract
+	// and migrate would apply different limits. Rejected before any network
+	// call. Observed: exit 1 on extract, migrate and transfer.
+	maxBranchesConflictCfg := filepath.Join(t.TempDir(), "max-branches-conflict.json")
+	if err := os.WriteFile(maxBranchesConflictCfg, []byte(`{"source":{"url":"http://127.0.0.1:1","token":"t","max_number_of_branches":5},`+
+		`"target":{"url":"http://127.0.0.1:1","token":"t","enterprise_key":"e","max_number_of_branches":7}}`), 0o600); err != nil {
+		t.Fatalf("writing config: %v", err)
+	}
+
 	cases := []struct {
 		name         string
 		args         []string
 		wantExit     int
 		wantContains string
 	}{
+		{
+			name:         "extract_negative_max_number_of_branches",
+			args:         []string{"extract", "--config", cfg, "--export_directory", exportDir, "--max_number_of_branches", "-1"},
+			wantExit:     1,
+			wantContains: "max_number_of_branches must be >= 0",
+		},
+		{
+			name:         "migrate_negative_max_number_of_branches",
+			args:         []string{"migrate", "--config", cfg, "--export_directory", exportDir, "--max_number_of_branches", "-1"},
+			wantExit:     1,
+			wantContains: "max_number_of_branches must be >= 0",
+		},
+		{
+			name: "transfer_negative_max_number_of_branches",
+			args: []string{"transfer", "--config", cfg, "--project_key_regexp", "x", "--target_token", "t",
+				"--default_organization", "o", "--max_number_of_branches", "-1"},
+			wantExit:     1,
+			wantContains: "max_number_of_branches must be >= 0",
+		},
+		{
+			name:         "extract_max_number_of_branches_source_target_conflict",
+			args:         []string{"extract", "--config", maxBranchesConflictCfg, "--export_directory", exportDir},
+			wantExit:     1,
+			wantContains: "target.max_number_of_branches",
+		},
+		{
+			name:         "migrate_max_number_of_branches_source_target_conflict",
+			args:         []string{"migrate", "--config", maxBranchesConflictCfg, "--export_directory", exportDir},
+			wantExit:     1,
+			wantContains: "target.max_number_of_branches",
+		},
+		{
+			name:         "transfer_max_number_of_branches_source_target_conflict",
+			args:         []string{"transfer", "--config", maxBranchesConflictCfg, "--project_key_regexp", "x"},
+			wantExit:     1,
+			wantContains: "target.max_number_of_branches",
+		},
 		{
 			name:         "extract_exclude_branches_source_target_conflict",
 			args:         []string{"extract", "--config", excludeConflictCfg, "--export_directory", exportDir},

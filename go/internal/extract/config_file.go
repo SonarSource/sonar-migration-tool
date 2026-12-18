@@ -68,6 +68,10 @@ type configFileShape struct {
 	// data. In the unified shape (4), source.exclude_branches wins when both
 	// are set.
 	ExcludeBranches []string `json:"exclude_branches"`
+	// MaxNumberOfBranches is the top-level "max_number_of_branches" value, the
+	// same field migrate reads (#716). In the unified shape (4), target, else
+	// source, else this value wins.
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 	// PortfolioKeyRegexp / PortfolioNameRegexp are the top-level
 	// "portfolio_key_regexp" / "portfolio_name_regexp" values. In the unified
 	// shape (4), the source.* equivalents win when set — see
@@ -141,6 +145,9 @@ type unifiedSourceBlock struct {
 	// ExcludeBranches, when set, overrides the top-level "exclude_branches" for
 	// this source.
 	ExcludeBranches []string `json:"exclude_branches"`
+	// MaxNumberOfBranches, when set, overrides the top-level value for this
+	// source (#716).
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 	// PortfolioKeyRegexp / PortfolioNameRegexp, when either is set, override
 	// the top-level pair for this source (the pair is taken from here as a
 	// whole, so a source key regexp is not falsely in conflict with a
@@ -182,6 +189,9 @@ type unifiedTargetBlock struct {
 	// branch cap after the exclusions, so it has to see the patterns migrate
 	// uses. See common.ResolveExcludeBranches.
 	ExcludeBranches []string `json:"exclude_branches"`
+	// MaxNumberOfBranches is read by extract too: it applies migrate's branch
+	// limit. See common.ResolveMaxNumberOfBranchesConfig (#716).
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 }
 
 type sonarQubeBlock struct {
@@ -259,6 +269,18 @@ func (s configFileShape) toExtractConfig() ExtractConfig {
 // shape. Extract pulls from the "source" sub-object; top-level concurrency /
 // timeout / export_directory supply defaults. The "target" sub-object is
 // ignored.
+// unifiedMaxNumberOfBranches returns the source and target
+// max_number_of_branches of the unified shape, 0 for an absent block.
+func (s configFileShape) unifiedMaxNumberOfBranches() (source, target int) {
+	if s.Source != nil {
+		source = s.Source.MaxNumberOfBranches
+	}
+	if s.Target != nil {
+		target = s.Target.MaxNumberOfBranches
+	}
+	return source, target
+}
+
 // unifiedExcludeBranches returns the source and target exclude_branches of the
 // unified shape, nil for a block that is absent.
 func (s configFileShape) unifiedExcludeBranches() (source, target []string) {
@@ -315,6 +337,8 @@ func (s configFileShape) applyUnifiedShapeTo(cfg *ExtractConfig) {
 	cfg.BranchRegexp = common.FirstNonEmpty(sourceBranchRegexp, s.BranchRegexp)
 	src, tgt := s.unifiedExcludeBranches()
 	cfg.ExcludeBranches = common.ResolveExcludeBranches(src, tgt, s.ExcludeBranches)
+	srcMax, tgtMax := s.unifiedMaxNumberOfBranches()
+	cfg.MaxNumberOfBranches = common.ResolveMaxNumberOfBranchesConfig(srcMax, tgtMax, s.MaxNumberOfBranches)
 	// #666: source.portfolio_*_regexp wins over the top-level pair.
 	cfg.PortfolioKeyRegexp, cfg.PortfolioNameRegexp = s.resolvePortfolioRegexps()
 	// #669: source.group_name_regexp wins, else the top-level field.
@@ -353,6 +377,7 @@ func (s configFileShape) applyLegacySonarQubeShapeTo(cfg *ExtractConfig) {
 	cfg.ProjectKey = common.ResolveDeprecatedProjectKey(s.ProjectKey, s.ProjectKeyRegexp)
 	cfg.BranchRegexp = s.BranchRegexp
 	cfg.ExcludeBranches = s.ExcludeBranches
+	cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
 	cfg.PortfolioKeyRegexp = s.PortfolioKeyRegexp
 	cfg.PortfolioNameRegexp = s.PortfolioNameRegexp
 	cfg.GroupNameRegexp = s.GroupNameRegexp
@@ -392,6 +417,9 @@ func (s configFileShape) applySectionedShapeTo(cfg *ExtractConfig) {
 	if len(s.ExcludeBranches) > 0 {
 		cfg.ExcludeBranches = s.ExcludeBranches
 	}
+	if s.MaxNumberOfBranches != 0 {
+		cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	}
 	// #666: an outer pair wins as a whole over the nested one.
 	if s.PortfolioKeyRegexp != "" || s.PortfolioNameRegexp != "" {
 		cfg.PortfolioKeyRegexp = s.PortfolioKeyRegexp
@@ -428,6 +456,7 @@ func (s configFileShape) applyFlatShapeTo(cfg *ExtractConfig) {
 	cfg.ProjectKey = common.ResolveDeprecatedProjectKey(s.ProjectKey, s.ProjectKeyRegexp)
 	cfg.BranchRegexp = s.BranchRegexp
 	cfg.ExcludeBranches = s.ExcludeBranches
+	cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
 	cfg.PortfolioKeyRegexp = s.PortfolioKeyRegexp
 	cfg.PortfolioNameRegexp = s.PortfolioNameRegexp
 	cfg.GroupNameRegexp = s.GroupNameRegexp
@@ -448,6 +477,9 @@ func LoadExtractConfigFile(path string) (ExtractConfig, error) {
 		return ExtractConfig{}, err
 	}
 	if err := common.ExcludeBranchesConflict(shape.unifiedExcludeBranches()); err != nil {
+		return ExtractConfig{}, fmt.Errorf("config file %s: %w", path, err)
+	}
+	if err := common.MaxNumberOfBranchesConflict(shape.unifiedMaxNumberOfBranches()); err != nil {
 		return ExtractConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
 	cfg := shape.toExtractConfig()

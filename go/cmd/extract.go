@@ -142,6 +142,7 @@ func init() {
 	f.String(flagBranchRegexp, "", "Regexp pattern of branch names to extract, applied to each project's own branches (also filters the getBranches task's own written records, so downstream migrate runs only see what matched here). Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"(main|master)\" matches only branches literally named main or master. The project's main branch is always extracted regardless of match. Empty means every branch is extracted (default). #582.")
 	registerPortfolioFlags(extractCmd, "extract")
 	registerPermissionTemplateFlags(f, "Regexp pattern of permission template names to extract (only applies when the permission_templates category is selected), to extract templates in slices. Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"Team-A.*\" matches every template whose name starts with Team-A. Empty means every template is extracted (default). #665.")
+	f.Int(flagMaxNumberOfBranches, 0, fmt.Sprintf(maxNumberOfBranchesUsage, common.DefaultMaxNumberOfBranches)+" Use the same value as migrate's.")
 	f.StringSlice(flagExcludeBranches, nil, "Glob patterns for non-main branches to skip during extract (e.g. feature/*,bugfix/*). Use the same patterns as migrate's --exclude_branches: extract applies migrate's 10-branch-per-project cap, and the cap has to see the same branches migrate does. Branches are still listed by getBranches; only their per-branch data (issues, hotspots, source, SCM, versions, history) is skipped.")
 	f.String(flagBranchAnalyzedAfter, "", "Only select branches analyzed on or after this date (YYYY-MM-DD) during extract. The project's main branch is always selected, even when it doesn't meet this date. Omit to select all branches (default). #583")
 }
@@ -234,6 +235,10 @@ func buildExtractConfig(cmd *cobra.Command, args []string) (extract.ExtractConfi
 	overrideString(cmd, flagBranchRegexp, &cfg.BranchRegexp)
 	if cmd.Flags().Changed(flagExcludeBranches) {
 		cfg.ExcludeBranches, _ = cmd.Flags().GetStringSlice(flagExcludeBranches)
+	}
+	overrideInt(cmd, flagMaxNumberOfBranches, &cfg.MaxNumberOfBranches)
+	if err := common.ValidateMaxNumberOfBranches(cfg.MaxNumberOfBranches); err != nil {
+		return cfg, fmt.Errorf("--%s: %w", flagMaxNumberOfBranches, err)
 	}
 	overridePortfolioRegexps(cmd, &cfg.PortfolioKeyRegexp, &cfg.PortfolioNameRegexp)
 	overrideString(cmd, flagGroupNameRegexp, &cfg.GroupNameRegexp)
