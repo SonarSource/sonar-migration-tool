@@ -33,7 +33,7 @@ func TestBuildBranchMap(t *testing.T) {
 		json.RawMessage(`{"projectKey":"p3","name":"","type":"LONG"}`),
 	}
 
-	result := buildBranchMap(branches, nil, nil, nil)
+	result := buildBranchMap(branches, nil, nil, nil, nil)
 
 	if len(result["p1"]) != 2 {
 		t.Errorf("p1: expected 2 branches, got %d", len(result["p1"]))
@@ -53,7 +53,7 @@ func TestBuildBranchMap(t *testing.T) {
 }
 
 func TestBuildBranchMapEmpty(t *testing.T) {
-	result := buildBranchMap(nil, nil, nil, nil)
+	result := buildBranchMap(nil, nil, nil, nil, nil)
 	if len(result) != 0 {
 		t.Errorf("expected empty map, got %v", result)
 	}
@@ -64,7 +64,7 @@ func TestBuildBranchMapShortFiltered(t *testing.T) {
 		json.RawMessage(`{"projectKey":"p1","name":"pr-123","type":"short"}`),
 		json.RawMessage(`{"projectKey":"p1","name":"pr-456","type":"SHORT"}`),
 	}
-	result := buildBranchMap(branches, nil, nil, nil)
+	result := buildBranchMap(branches, nil, nil, nil, nil)
 	if len(result["p1"]) != 0 {
 		t.Errorf("expected no branches (all short), got %v", result["p1"])
 	}
@@ -78,7 +78,7 @@ func TestBuildBranchMapNilCutoffIsUnchanged(t *testing.T) {
 		json.RawMessage(`{"projectKey":"p1","name":"main","isMain":true,"analysisDate":"2020-01-01T00:00:00+0000","type":"LONG"}`),
 		json.RawMessage(`{"projectKey":"p1","name":"develop","analysisDate":"2020-01-01T00:00:00+0000","type":"LONG"}`),
 	}
-	result := buildBranchMap(branches, nil, nil, nil)
+	result := buildBranchMap(branches, nil, nil, nil, nil)
 	if len(result["p1"]) != 2 {
 		t.Fatalf("nil cutoff must select every long-lived branch, got %v", result["p1"])
 	}
@@ -94,7 +94,7 @@ func TestBuildBranchMapExcludesOlderNonMainBranches(t *testing.T) {
 	}
 	cutoff := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	result := buildBranchMap(branches, &cutoff, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	result := buildBranchMap(branches, &cutoff, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	got := map[string]bool{}
 	for _, name := range result["p1"] {
 		got[name] = true
@@ -117,7 +117,7 @@ func TestBuildBranchMapForcesMainAndLogsWarning(t *testing.T) {
 	var logBuf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 
-	result := buildBranchMap(branches, &cutoff, nil, logger)
+	result := buildBranchMap(branches, &cutoff, nil, logger, nil)
 	if len(result["p1"]) != 1 || result["p1"][0] != "main" {
 		t.Fatalf("p1: got %v, want [main] only (force-included)", result["p1"])
 	}
@@ -1450,7 +1450,7 @@ func TestBuildBranchMapAppliesTheMigrateCap(t *testing.T) {
 	for i := 1; i <= 12; i++ {
 		others = append(others, fmt.Sprintf("feature-%02d", i)) // feature-12 is the most recent
 	}
-	got := buildBranchMap(branchRecords("p", "main", others...), nil, nil, nil)["p"]
+	got := buildBranchMap(branchRecords("p", "main", others...), nil, nil, nil, nil)["p"]
 	if len(got) != common.MaxBranchesPerProject {
 		t.Fatalf("kept %d branches %v, want %d", len(got), got, common.MaxBranchesPerProject)
 	}
@@ -1479,8 +1479,8 @@ func TestBuildBranchMapExcludesBeforeCapping(t *testing.T) {
 	}
 	branches := branchRecords("p", "main", others...)
 
-	withoutExclude := buildBranchMap(branches, nil, nil, nil)["p"]
-	withExclude := buildBranchMap(branches, nil, []string{"feature/*"}, nil)["p"]
+	withoutExclude := buildBranchMap(branches, nil, nil, nil, nil)["p"]
+	withExclude := buildBranchMap(branches, nil, []string{"feature/*"}, nil, nil)["p"]
 	if slices.Contains(withoutExclude, "old-a") {
 		t.Fatalf("without an exclusion the older branches lose to the features: %v", withoutExclude)
 	}
@@ -1504,7 +1504,7 @@ func TestBuildBranchMapMatchesMigrateSelection(t *testing.T) {
 	}
 	// topic-01..09 are excluded; of topic-10..16 and the 4 priority/release
 	// branches that leaves 11, so the cap drops the oldest, topic-10.
-	got := buildBranchMap(branchRecords("p", "trunk", others...), nil, []string{"topic-0*"}, nil)["p"]
+	got := buildBranchMap(branchRecords("p", "trunk", others...), nil, []string{"topic-0*"}, nil, nil)["p"]
 	want := []string{"trunk", "develop", "master", "release-9", "topic-16", "topic-15", "topic-14", "topic-13", "topic-12", "topic-11"}
 	slices.Sort(got)
 	slices.Sort(want)
@@ -1527,7 +1527,7 @@ func TestBuildBranchMapLogsCapAndForcedMain(t *testing.T) {
 	// The cutoff sits after main's January analysis: main fails the filter and
 	// is force-included; the 12 features pass and the cap then drops 3.
 	cutoff := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
-	got := buildBranchMap(branchRecords("p", "main", others...), &cutoff, nil, logger)["p"]
+	got := buildBranchMap(branchRecords("p", "main", others...), &cutoff, nil, logger, nil)["p"]
 
 	if len(got) != common.MaxBranchesPerProject || !slices.Contains(got, "main") {
 		t.Fatalf("want %d branches including the forced main, got %v", common.MaxBranchesPerProject, got)
@@ -1545,8 +1545,32 @@ func TestBuildBranchMapLogsCapAndForcedMain(t *testing.T) {
 func TestBuildBranchMapMainListedLast(t *testing.T) {
 	recs := branchRecords("p", "main", "a", "b")
 	recs[0], recs[2] = recs[2], recs[0] // main now last
-	got := buildBranchMap(recs, nil, nil, nil)["p"]
+	got := buildBranchMap(recs, nil, nil, nil, nil)["p"]
 	if len(got) != 3 || got[0] != "main" {
 		t.Errorf("main must be first and all 3 kept, got %v", got)
+	}
+}
+
+// TestBuildBranchMapCapLogOncePerProject: every per-branch task builds the
+// branch map, so the shared capLogged map keeps the cap line to one per
+// project, and the line names the dropped branches.
+func TestBuildBranchMapCapLogOncePerProject(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	others := make([]string, 0, 11)
+	for i := 1; i <= 11; i++ {
+		others = append(others, fmt.Sprintf("feature-%02d", i))
+	}
+	recs := branchRecords("p", "main", others...)
+	var logged sync.Map
+	for range 5 {
+		buildBranchMap(recs, nil, nil, logger, &logged)
+	}
+	out := buf.String()
+	if n := strings.Count(out, "branch cap"); n != 1 {
+		t.Errorf("cap line logged %d times, want 1:\n%s", n, out)
+	}
+	if !strings.Contains(out, "droppedBranches=") || !strings.Contains(out, "feature-") {
+		t.Errorf("cap line does not name the dropped branches:\n%s", out)
 	}
 }

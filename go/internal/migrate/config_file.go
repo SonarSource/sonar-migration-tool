@@ -5,6 +5,8 @@
 package migrate
 
 import (
+	"fmt"
+
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
 )
 
@@ -154,6 +156,9 @@ type unifiedSourceBlock struct {
 	OrganizationKey string `json:"organization_key"`
 	Edition         string `json:"edition"`
 	RunID           string `json:"run_id"`
+	// ExcludeBranches is read by migrate too, so extract and migrate exclude
+	// the same branches. See common.ResolveExcludeBranches.
+	ExcludeBranches []string `json:"exclude_branches"`
 }
 
 // unifiedTargetBlock carries the SonarQube Cloud-side credentials for
@@ -362,10 +367,23 @@ func applyFlexibleBoolOverrides(cfg *MigrateConfig, s configFileShape) {
 	}
 }
 
+// unifiedExcludeBranches returns the source and target exclude_branches of the
+// unified shape, nil for a block that is absent.
+func (s configFileShape) unifiedExcludeBranches() (source, target []string) {
+	if s.Source != nil {
+		source = s.Source.ExcludeBranches
+	}
+	if s.Target != nil {
+		target = s.Target.ExcludeBranches
+	}
+	return source, target
+}
+
 // unifiedMigrateConfig builds a MigrateConfig for the #266 unified shape.
 // Migrate pulls from the "target" sub-object; top-level concurrency /
 // timeout / export_directory supply defaults. The "source" block is
-// ignored. organization_key is provisional and ignored.
+// ignored, except source.exclude_branches (see common.ResolveExcludeBranches).
+// organization_key is provisional and ignored.
 func (s configFileShape) unifiedMigrateConfig() MigrateConfig {
 	var cfg MigrateConfig
 	applyTargetBaseFields(&cfg, s.Target)
@@ -373,6 +391,9 @@ func (s configFileShape) unifiedMigrateConfig() MigrateConfig {
 	cfg.UnsupportedLanguages = resolveUnsupportedLanguages(cfg.UnsupportedLanguages, s.UnsupportedLanguages)
 	// #582 — target.branch_regexp wins, else the top-level field.
 	cfg.BranchRegexp = common.FirstNonEmpty(cfg.BranchRegexp, s.BranchRegexp)
+	// #737 — the same rule extract uses: target, else source, else top-level.
+	src, tgt := s.unifiedExcludeBranches()
+	cfg.ExcludeBranches = common.ResolveExcludeBranches(src, tgt, s.ExcludeBranches)
 	// #666 — resolve the pair as a whole so a target-level key does not
 	// conflict with a top-level name (or vice versa).
 	cfg.PortfolioKeyRegexp, cfg.PortfolioNameRegexp = resolvePortfolioRegexpFromTarget(s.Target, s.PortfolioKeyRegexp, s.PortfolioNameRegexp)
@@ -430,6 +451,9 @@ func (s configFileShape) sonarCloudMigrateConfig() MigrateConfig {
 	cfg.objectsRaw = s.Objects
 	cfg.ProjectKeyFilter = common.ResolveDeprecatedProjectKey(s.ProjectKey, s.ProjectKeyRegexp)
 	cfg.BranchAnalyzedAfter = s.BranchAnalyzedAfter
+	// #737 — the top-level field, which extract's matching "sonarqube" shape
+	// reads too, so both commands exclude the same branches.
+	cfg.ExcludeBranches = s.ExcludeBranches
 	return cfg
 }
 
@@ -460,6 +484,11 @@ func (s configFileShape) commandSectionedMigrateConfig() MigrateConfig {
 	// #582: same outer-wins-else-nested semantics for branch_regexp.
 	if s.BranchRegexp != "" {
 		cfg.BranchRegexp = s.BranchRegexp
+	}
+	// #737: and for exclude_branches, which extract's sectioned shape also
+	// reads from the outer level.
+	if len(s.ExcludeBranches) > 0 {
+		cfg.ExcludeBranches = s.ExcludeBranches
 	}
 	// #666: the outer portfolio regexp pair wins as a whole when set.
 	applyPortfolioOuterOverride(&cfg, s)
@@ -624,6 +653,9 @@ func LoadMigrateConfigFile(path string) (MigrateConfig, error) {
 	shape, err := parseConfigFile(path)
 	if err != nil {
 		return MigrateConfig{}, err
+	}
+	if err := common.ExcludeBranchesConflict(shape.unifiedExcludeBranches()); err != nil {
+		return MigrateConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
 	cfg := shape.toMigrateConfig()
 	objects, err := common.ParseObjects(cfg.objectsRaw)

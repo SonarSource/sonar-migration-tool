@@ -325,6 +325,14 @@ func TestTier0_ExitCodeMatrix(t *testing.T) {
 	if err := os.WriteFile(redactBadCfg, []byte(`{"redact_logs": "maybe"}`), 0o600); err != nil {
 		t.Fatalf("writing config: %v", err)
 	}
+	// #737: source and target exclude different branches, so extract's branch
+	// cap could not see the branches migrate does. Rejected before any network
+	// call. Observed: exit 1 on extract, migrate and transfer.
+	excludeConflictCfg := filepath.Join(t.TempDir(), "exclude-conflict.json")
+	if err := os.WriteFile(excludeConflictCfg, []byte(`{"source":{"url":"http://127.0.0.1:1","token":"t","exclude_branches":["a/*"]},`+
+		`"target":{"url":"http://127.0.0.1:1","token":"t","enterprise_key":"e","exclude_branches":["b/*"]}}`), 0o600); err != nil {
+		t.Fatalf("writing config: %v", err)
+	}
 
 	cases := []struct {
 		name         string
@@ -332,6 +340,24 @@ func TestTier0_ExitCodeMatrix(t *testing.T) {
 		wantExit     int
 		wantContains string
 	}{
+		{
+			name:         "extract_exclude_branches_source_target_conflict",
+			args:         []string{"extract", "--config", excludeConflictCfg, "--export_directory", exportDir},
+			wantExit:     1,
+			wantContains: "target.exclude_branches",
+		},
+		{
+			name:         "migrate_exclude_branches_source_target_conflict",
+			args:         []string{"migrate", "--config", excludeConflictCfg, "--export_directory", exportDir},
+			wantExit:     1,
+			wantContains: "target.exclude_branches",
+		},
+		{
+			name:         "transfer_exclude_branches_source_target_conflict",
+			args:         []string{"transfer", "--config", excludeConflictCfg, "--project_key_regexp", "x"},
+			wantExit:     1,
+			wantContains: "target.exclude_branches",
+		},
 		{
 			name:         "transfer_without_project_key",
 			args:         []string{"transfer", "--config", cfg},

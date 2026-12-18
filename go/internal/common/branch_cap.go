@@ -5,6 +5,7 @@
 package common
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -118,4 +119,34 @@ func CapBranchesBy[T any](branches []T, maxBranches int, view BranchView[T]) (ke
 	slices.SortStableFunc(rest, byRecency)
 	ordered := append(append(primary, release...), rest...)
 	return ordered[:maxBranches], ordered[maxBranches:]
+}
+
+// ResolveExcludeBranches resolves a unified config file's exclude_branches the
+// same way for extract and migrate: target.exclude_branches, else
+// source.exclude_branches, else the top-level field. Both commands must use
+// this one rule, because extract applies migrate's branch cap after the
+// exclusions: if the two saw different patterns, extract could skip data for a
+// branch migrate then keeps, and the cap could drop a branch extract fetched.
+// ExcludeBranchesConflict rejects files where source and target disagree.
+func ResolveExcludeBranches(source, target, topLevel []string) []string {
+	switch {
+	case len(target) > 0:
+		return target
+	case len(source) > 0:
+		return source
+	}
+	return topLevel
+}
+
+// ExcludeBranchesConflict returns an error when a unified config file sets both
+// source.exclude_branches and target.exclude_branches to different patterns.
+// There is no valid reading of such a file: extract and migrate have to
+// exclude the same branches (see ResolveExcludeBranches).
+func ExcludeBranchesConflict(source, target []string) error {
+	if len(source) == 0 || len(target) == 0 || slices.Equal(source, target) {
+		return nil
+	}
+	return fmt.Errorf("source.exclude_branches %q and target.exclude_branches %q differ: "+
+		"extract applies migrate's %d-branch cap after the exclusions, so both must exclude the same branches; "+
+		"set only one of them, or the top-level exclude_branches", source, target, MaxBranchesPerProject)
 }

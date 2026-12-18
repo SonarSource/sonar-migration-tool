@@ -120,3 +120,23 @@ func TestCapBranchesBy_StableOnEqualDates(t *testing.T) {
 	assert.Equal(t, []string{"main", "f0", "f1"}, names(kept))
 	assert.Equal(t, []string{"f2", "f3", "f4"}, names(dropped))
 }
+
+func TestResolveExcludeBranches(t *testing.T) {
+	src, tgt, top := []string{"src/*"}, []string{"tgt/*"}, []string{"top/*"}
+	assert.Equal(t, tgt, ResolveExcludeBranches(src, tgt, top), "target wins")
+	assert.Equal(t, src, ResolveExcludeBranches(src, nil, top), "source when no target")
+	assert.Equal(t, top, ResolveExcludeBranches(nil, nil, top), "top-level otherwise")
+	assert.Nil(t, ResolveExcludeBranches(nil, nil, nil))
+}
+
+func TestExcludeBranchesConflict(t *testing.T) {
+	assert.NoError(t, ExcludeBranchesConflict(nil, nil))
+	assert.NoError(t, ExcludeBranchesConflict([]string{"a"}, nil))
+	assert.NoError(t, ExcludeBranchesConflict(nil, []string{"a"}))
+	assert.NoError(t, ExcludeBranchesConflict([]string{"a", "b"}, []string{"a", "b"}))
+	err := ExcludeBranchesConflict([]string{"a"}, []string{"b"})
+	if assert.Error(t, err) {
+		assert.Contains(t, err.Error(), "source.exclude_branches")
+		assert.Contains(t, err.Error(), "target.exclude_branches")
+	}
+}

@@ -706,6 +706,11 @@ func TestLoadExtractConfigFileExcludeBranches(t *testing.T) {
 		{"unified top-level", `{"exclude_branches":["feature/*"],"source":{"url":"u","token":"t"}}`, []string{"feature/*"}},
 		{"command-sectioned top-level", `{"exclude_branches":["feature/*"],"extract":{"url":"u","token":"t"}}`, []string{"feature/*"}},
 		{"unified source wins", `{"exclude_branches":["top/*"],"source":{"url":"u","token":"t","exclude_branches":["src/*"]}}`, []string{"src/*"}},
+		// #737: target.exclude_branches is where migrate reads it, so extract
+		// must see it too, or its cap would run on different branches.
+		{"unified target only", `{"source":{"url":"u","token":"t"},"target":{"exclude_branches":["tgt/*"]}}`, []string{"tgt/*"}},
+		{"unified target wins over top-level", `{"exclude_branches":["top/*"],"source":{"url":"u","token":"t"},"target":{"exclude_branches":["tgt/*"]}}`, []string{"tgt/*"}},
+		{"unified source and target equal", `{"source":{"url":"u","token":"t","exclude_branches":["x/*"]},"target":{"exclude_branches":["x/*"]}}`, []string{"x/*"}},
 		{"unset", `{"url":"http://sq","token":"t"}`, nil},
 	}
 	for _, c := range cases {
@@ -722,5 +727,19 @@ func TestLoadExtractConfigFileExcludeBranches(t *testing.T) {
 				t.Errorf("ExcludeBranches = %v, want %v", cfg.ExcludeBranches, c.want)
 			}
 		})
+	}
+}
+
+// #737: a unified file whose source and target exclude different branches has
+// no reading that keeps extract and migrate in step, so it is rejected.
+func TestLoadExtractConfigFileExcludeBranchesConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg.json")
+	body := `{"source":{"url":"u","token":"t","exclude_branches":["a/*"]},"target":{"exclude_branches":["b/*"]}}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadExtractConfigFile(path)
+	if err == nil || !strings.Contains(err.Error(), "exclude_branches") {
+		t.Fatalf("want an exclude_branches conflict error, got %v", err)
 	}
 }

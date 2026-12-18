@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
@@ -663,7 +664,7 @@ func forEachProjectBranch(ctx context.Context, e *Executor, taskName string,
 		return fmt.Errorf("%s: reading branches: %w", taskName, err)
 	}
 
-	branchMap := buildBranchMap(branches, e.BranchAnalyzedAfter, e.ExcludeBranches, e.Logger)
+	branchMap := buildBranchMap(branches, e.BranchAnalyzedAfter, e.ExcludeBranches, e.Logger, &e.branchCapLogged)
 
 	w, err := e.Store.Writer(taskName)
 	if err != nil {
@@ -735,7 +736,10 @@ func iterateBranches(ctx context.Context, e *Executor, w *ChunkWriter,
 // issues or blame for a branch migrate will drop. Both sides share
 // common.ExcludeBranchesByGlob, SelectBranchesAnalyzedAfter and
 // CapBranchesBy, so they cannot disagree on which branches survive.
-func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []string, logger *slog.Logger) map[string][]string {
+//
+// Every per-branch task calls this, so capLogged (when non-nil) keeps the cap
+// INFO line to one per project per run instead of one per task.
+func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []string, logger *slog.Logger, capLogged *sync.Map) map[string][]string {
 	metaByProject := groupBranchMeta(branches)
 	result := make(map[string][]string, len(metaByProject))
 	for projectKey, metas := range metaByProject {
@@ -768,15 +772,30 @@ func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []str
 			}
 		}
 		kept, dropped := common.CapBranchesBy(inOrder, common.MaxBranchesPerProject, branchDateView)
-		if len(dropped) > 0 && logger != nil {
+		if len(dropped) > 0 && logger != nil && firstCapLog(capLogged, projectKey) {
+			names := make([]string, len(dropped))
+			for i, d := range dropped {
+				names[i] = d.Name
+			}
 			logger.Info("branch cap: not extracting per-branch data for branches migrate will not migrate",
-				"project", projectKey, "kept", len(kept), "dropped", len(dropped), "limit", common.MaxBranchesPerProject)
+				"project", projectKey, "kept", len(kept), "dropped", len(dropped),
+				"droppedBranches", strings.Join(names, ","), "limit", common.MaxBranchesPerProject)
 		}
 		for _, b := range kept {
 			result[projectKey] = append(result[projectKey], b.Name)
 		}
 	}
 	return result
+}
+
+// firstCapLog reports whether the cap line for projectKey has not been logged
+// yet in this run, and marks it logged. A nil map always logs.
+func firstCapLog(logged *sync.Map, projectKey string) bool {
+	if logged == nil {
+		return true
+	}
+	_, already := logged.LoadOrStore(projectKey, struct{}{})
+	return !already
 }
 
 // branchDateView lets the shared branch selection read a BranchDateInfo.

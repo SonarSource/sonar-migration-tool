@@ -167,6 +167,9 @@ type Executor struct {
 
 	// ExcludeBranches — see ExtractConfig.
 	ExcludeBranches []string
+	// branchCapLogged records the projects whose branch-cap INFO line was
+	// already logged, so the per-branch tasks log it once per project.
+	branchCapLogged sync.Map
 
 	// BranchRe is the compiled form of ExtractConfig.BranchRegexp, or nil
 	// when unset (meaning "no branch filtering"). #582.

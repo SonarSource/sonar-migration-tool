@@ -167,7 +167,7 @@ type unifiedSourceBlock struct {
 
 // unifiedTargetBlock mirrors the "target" sub-object documented in
 // #266. Lives here so the unified shape parses successfully for the
-// extract command even though extract ignores the block.
+// extract command. Extract ignores the block, except exclude_branches.
 type unifiedTargetBlock struct {
 	URL             string `json:"url"`
 	Token           string `json:"token"`
@@ -178,6 +178,10 @@ type unifiedTargetBlock struct {
 	RunID           string `json:"run_id"`
 	TargetTask      string `json:"target_task"`
 	OrganizationKey string `json:"organization_key"` // provisional, ignored
+	// ExcludeBranches is read by extract too: extract applies migrate's
+	// branch cap after the exclusions, so it has to see the patterns migrate
+	// uses. See common.ResolveExcludeBranches.
+	ExcludeBranches []string `json:"exclude_branches"`
 }
 
 type sonarQubeBlock struct {
@@ -255,6 +259,18 @@ func (s configFileShape) toExtractConfig() ExtractConfig {
 // shape. Extract pulls from the "source" sub-object; top-level concurrency /
 // timeout / export_directory supply defaults. The "target" sub-object is
 // ignored.
+// unifiedExcludeBranches returns the source and target exclude_branches of the
+// unified shape, nil for a block that is absent.
+func (s configFileShape) unifiedExcludeBranches() (source, target []string) {
+	if s.Source != nil {
+		source = s.Source.ExcludeBranches
+	}
+	if s.Target != nil {
+		target = s.Target.ExcludeBranches
+	}
+	return source, target
+}
+
 func (s configFileShape) applyUnifiedShapeTo(cfg *ExtractConfig) {
 	if s.Source != nil {
 		cfg.URL = s.Source.URL
@@ -297,10 +313,8 @@ func (s configFileShape) applyUnifiedShapeTo(cfg *ExtractConfig) {
 		sourceBranchRegexp = s.Source.BranchRegexp
 	}
 	cfg.BranchRegexp = common.FirstNonEmpty(sourceBranchRegexp, s.BranchRegexp)
-	cfg.ExcludeBranches = s.ExcludeBranches
-	if s.Source != nil && len(s.Source.ExcludeBranches) > 0 {
-		cfg.ExcludeBranches = s.Source.ExcludeBranches
-	}
+	src, tgt := s.unifiedExcludeBranches()
+	cfg.ExcludeBranches = common.ResolveExcludeBranches(src, tgt, s.ExcludeBranches)
 	// #666: source.portfolio_*_regexp wins over the top-level pair.
 	cfg.PortfolioKeyRegexp, cfg.PortfolioNameRegexp = s.resolvePortfolioRegexps()
 	// #669: source.group_name_regexp wins, else the top-level field.
@@ -432,6 +446,9 @@ func LoadExtractConfigFile(path string) (ExtractConfig, error) {
 	shape, err := parseConfigFile(path)
 	if err != nil {
 		return ExtractConfig{}, err
+	}
+	if err := common.ExcludeBranchesConflict(shape.unifiedExcludeBranches()); err != nil {
+		return ExtractConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
 	cfg := shape.toExtractConfig()
 	objects, err := common.ParseObjects(cfg.objectsRaw)
