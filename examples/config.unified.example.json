@@ -13,6 +13,7 @@
   "history_max_points": 10,
   "history_min_interval_days": 30,
   "branch_analyzed_after": null,
+  "exclude_branches": null,
   "source": {
     "url": "https://sonarqube.example.com",
     "token": "squ_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
@@ -28,7 +29,8 @@
     "enterprise_key": null,
     "organization_key": null,
     "edition": "enterprise",
-    "branch_analyzed_after": null
+    "branch_analyzed_after": null,
+    "exclude_branches": null
   },
   "target": {
     "url": "https://sonarcloud.io/",
@@ -41,6 +43,7 @@
     "target_task": null,
     "organization_key": null,
     "project_key_pattern": "<ORGANIZATION_KEY>_<ORIGINAL_PROJECT_KEY>",
-    "branch_analyzed_after": null
+    "branch_analyzed_after": null,
+    "exclude_branches": ["feature/*"]
   }
 }

@@ -1853,12 +1853,12 @@ func TestIsPriorityBranchName(t *testing.T) {
 
 func TestReleaseBranchPattern(t *testing.T) {
 	for _, name := range []string{"release/1.0", "Release-1.0", "release", "Release"} {
-		if !releaseBranchPattern.MatchString(name) {
+		if !common.IsReleaseBranchName(name) {
 			t.Errorf("expected %q to match the release branch pattern", name)
 		}
 	}
 	for _, name := range []string{"prerelease/1.0", "feature/release-notes", "main"} {
-		if releaseBranchPattern.MatchString(name) {
+		if common.IsReleaseBranchName(name) {
 			t.Errorf("expected %q NOT to match the release branch pattern", name)
 		}
 	}

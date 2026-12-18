@@ -1321,3 +1321,39 @@ func TestLoadMigrateConfigFile_PortfolioRegexpShapes(t *testing.T) {
 		})
 	}
 }
+
+// #737: migrate reads exclude_branches with the same rule as extract in every
+// shape, because extract applies migrate's branch cap after the exclusions.
+func TestLoadMigrateConfigFileExcludeBranches(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       []string
+	}{
+		{"flat", `{"url":"u","token":"t","exclude_branches":["f/*"]}`, []string{"f/*"}},
+		{"unified top-level", `{"exclude_branches":["top/*"],"target":{"url":"u","token":"t"}}`, []string{"top/*"}},
+		{"unified source only", `{"source":{"exclude_branches":["src/*"]},"target":{"url":"u","token":"t"}}`, []string{"src/*"}},
+		{"unified target wins", `{"exclude_branches":["top/*"],"source":{"url":"s"},"target":{"url":"u","token":"t","exclude_branches":["tgt/*"]}}`, []string{"tgt/*"}},
+		{"command-sectioned outer", `{"exclude_branches":["top/*"],"migrate":{"url":"u","token":"t","exclude_branches":["in/*"]}}`, []string{"top/*"}},
+		{"command-sectioned nested", `{"migrate":{"url":"u","token":"t","exclude_branches":["in/*"]}}`, []string{"in/*"}},
+		{"sonarcloud top-level", `{"exclude_branches":["top/*"],"sonarcloud":{"url":"u","token":"t"}}`, []string{"top/*"}},
+		{"unset", `{"url":"u","token":"t"}`, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := LoadMigrateConfigFile(writeConfigFixture(t, c.body))
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if len(cfg.ExcludeBranches) != len(c.want) || (len(c.want) > 0 && !reflect.DeepEqual(cfg.ExcludeBranches, c.want)) {
+				t.Errorf("ExcludeBranches = %v, want %v", cfg.ExcludeBranches, c.want)
+			}
+		})
+	}
+}
+
+func TestLoadMigrateConfigFileExcludeBranchesConflict(t *testing.T) {
+	body := `{"source":{"exclude_branches":["a/*"]},"target":{"url":"u","token":"t","exclude_branches":["b/*"]}}`
+	if _, err := LoadMigrateConfigFile(writeConfigFixture(t, body)); err == nil {
+		t.Fatal("want an exclude_branches conflict error, got nil")
+	}
+}

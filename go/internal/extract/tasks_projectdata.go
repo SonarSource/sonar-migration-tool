@@ -12,7 +12,9 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
@@ -662,7 +664,7 @@ func forEachProjectBranch(ctx context.Context, e *Executor, taskName string,
 		return fmt.Errorf("%s: reading branches: %w", taskName, err)
 	}
 
-	branchMap := buildBranchMap(branches, e.BranchAnalyzedAfter, e.Logger)
+	branchMap := buildBranchMap(branches, e.BranchAnalyzedAfter, e.ExcludeBranches, e.Logger, &e.branchCapLogged)
 
 	w, err := e.Store.Writer(taskName)
 	if err != nil {
@@ -726,28 +728,97 @@ func iterateBranches(ctx context.Context, e *Executor, w *ChunkWriter,
 	return nil
 }
 
-// buildBranchMap builds a map of projectKey -> []branchName from extracted
-// branch data, excluding short-lived/PR branches and, when cutoff is
-// non-nil, applying the --branch_analyzed_after filter (#583): only
-// branches analyzed on or after cutoff are selected, except the project's
-// main branch, which is always kept — force-included, with a
-// common.ForcedMainBranchLogMessage warning on logger, if the date rule
-// alone would otherwise have excluded every branch of the project.
-func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, logger *slog.Logger) map[string][]string {
+// buildBranchMap selects, per project, the branches that get per-branch data,
+// by the same pipeline migrate applies, in the same order: the main branch
+// first, --exclude_branches, --branch_analyzed_after (--branch_regexp was
+// applied when getBranches was written), then the 10-branch cap with its
+// priority order (#584). Doing the cap here means extract never fetches files,
+// issues or blame for a branch migrate will drop. Both sides share
+// common.ExcludeBranchesByGlob, SelectBranchesAnalyzedAfter and
+// CapBranchesBy, so they cannot disagree on which branches survive.
+//
+// Every per-branch task calls this, so capLogged (when non-nil) keeps the cap
+// INFO line to one per project per run instead of one per task.
+func buildBranchMap(branches []json.RawMessage, cutoff *time.Time, exclude []string, logger *slog.Logger, capLogged *sync.Map) map[string][]string {
 	metaByProject := groupBranchMeta(branches)
 	result := make(map[string][]string, len(metaByProject))
 	for projectKey, metas := range metaByProject {
+		sortBranchMetaMainFirst(metas)
+		metas = common.ExcludeBranchesByGlob(metas, exclude, branchDateView)
 		res := common.SelectBranchesAnalyzedAfter(metas, cutoff)
 		if res.ForcedMainBranch != "" && logger != nil {
 			logger.Warn(common.ForcedMainBranchLogMessage,
 				"project", projectKey, "branch", res.ForcedMainBranch,
 				"analysisDate", res.ForcedMainDate, "cutoff", cutoff)
 		}
-		for _, b := range res.Kept {
+		// Back to the order the branches came in, as migrate does, so the cap
+		// sees exactly the list migrate's does.
+		kept, dropped := common.CapBranchesBy(keepInOrder(metas, res.Kept), common.MaxBranchesPerProject, branchDateView)
+		logBranchCap(logger, capLogged, projectKey, len(kept), dropped)
+		for _, b := range kept {
 			result[projectKey] = append(result[projectKey], b.Name)
 		}
 	}
 	return result
+}
+
+// sortBranchMetaMainFirst moves the main branch ahead of the others, keeping
+// the API order otherwise, as migrate's sortBranchesMainFirst does.
+func sortBranchMetaMainFirst(metas []common.BranchDateInfo) {
+	slices.SortStableFunc(metas, func(a, b common.BranchDateInfo) int {
+		switch {
+		case a.IsMain && !b.IsMain:
+			return -1
+		case !a.IsMain && b.IsMain:
+			return 1
+		}
+		return 0
+	})
+}
+
+// keepInOrder returns the branches of metas that are in kept, in metas' order.
+func keepInOrder(metas, kept []common.BranchDateInfo) []common.BranchDateInfo {
+	keptNames := make(map[string]bool, len(kept))
+	for _, k := range kept {
+		keptNames[k.Name] = true
+	}
+	var inOrder []common.BranchDateInfo
+	for _, m := range metas {
+		if keptNames[m.Name] {
+			inOrder = append(inOrder, m)
+		}
+	}
+	return inOrder
+}
+
+// logBranchCap logs, once per project when capLogged is non-nil, which
+// branches the cap dropped. It does nothing when nothing was dropped.
+func logBranchCap(logger *slog.Logger, capLogged *sync.Map, projectKey string, kept int, dropped []common.BranchDateInfo) {
+	if len(dropped) == 0 || logger == nil || !firstCapLog(capLogged, projectKey) {
+		return
+	}
+	names := make([]string, len(dropped))
+	for i, d := range dropped {
+		names[i] = d.Name
+	}
+	logger.Info("branch cap: not extracting per-branch data for branches migrate will not migrate",
+		"project", projectKey, "kept", kept, "dropped", len(dropped),
+		"droppedBranches", strings.Join(names, ","), "limit", common.MaxBranchesPerProject)
+}
+
+// firstCapLog reports whether the cap line for projectKey has not been logged
+// yet in this run, and marks it logged. A nil map always logs.
+func firstCapLog(logged *sync.Map, projectKey string) bool {
+	if logged == nil {
+		return true
+	}
+	_, already := logged.LoadOrStore(projectKey, struct{}{})
+	return !already
+}
+
+// branchDateView lets the shared branch selection read a BranchDateInfo.
+func branchDateView(b common.BranchDateInfo) (string, bool, time.Time) {
+	return b.Name, b.IsMain, b.AnalysisDate
 }
 
 // groupBranchMeta extracts name/isMain/analysisDate per project from raw
