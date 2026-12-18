@@ -1464,6 +1464,14 @@ func renderBranchLimitSkipLine(payload string) string {
 	if payload == "" {
 		return ""
 	}
+	limit := 0
+	if rest, ok := strings.CutPrefix(payload, branchLimitPayloadPrefix); ok {
+		if num, names, found := strings.Cut(rest, ";"); found {
+			if n, err := strconv.Atoi(num); err == nil {
+				limit, payload = n, names
+			}
+		}
+	}
 	var branches []string
 	for _, b := range strings.Split(payload, ",") {
 		if b = strings.TrimSpace(b); b != "" {
@@ -1478,8 +1486,8 @@ func renderBranchLimitSkipLine(payload string) string {
 		noun, verb = "Branches", "were"
 	}
 	return fmt.Sprintf(
-		"%s %s %s not migrated: this project has more long-lived branches than the migration's hard limit of %d.",
-		noun, strings.Join(branches, ", "), verb, migrate.MaxBranchesPerProject)
+		"%s %s %s not migrated: this project has more long-lived branches than the migration's limit%s (raise it with max_number_of_branches).",
+		noun, strings.Join(branches, ", "), verb, describeBranchLimit(limit))
 }
 
 // renderDroppedUserPermsLine turns a |userPerms:N marker payload into

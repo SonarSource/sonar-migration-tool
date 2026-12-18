@@ -244,7 +244,7 @@ transfer is project-scoped by design. Use the step-by-step `migrate` workflow
 
 CLI flags override values from the config file when both are provided.
 
-`--branch_analyzed_after` is applied to **both** the extract and migrate phases at once when passed on the CLI — like `--exclude_branches`, which a transfer also passes to both phases so extract's 10-branch cap sees the branches migrate's does, a transfer talks to both sides in one invocation. Giving the two phases genuinely different cutoffs (per one of the worked examples in [ADVANCED-CONFIG.md](ADVANCED-CONFIG.md#top-level-fields)) requires the config file's `source.branch_analyzed_after` / `target.branch_analyzed_after`; there is deliberately no fallback from one side to the other, so setting only one leaves the other phase unfiltered.
+`--branch_analyzed_after` is applied to **both** the extract and migrate phases at once when passed on the CLI — like `--exclude_branches`, which a transfer also passes to both phases so extract's per-project branch cap sees the branches migrate's does, a transfer talks to both sides in one invocation. Giving the two phases genuinely different cutoffs (per one of the worked examples in [ADVANCED-CONFIG.md](ADVANCED-CONFIG.md#top-level-fields)) requires the config file's `source.branch_analyzed_after` / `target.branch_analyzed_after`; there is deliberately no fallback from one side to the other, so setting only one leaves the other phase unfiltered.
 
 ### Unsupported programming languages (`--unsupported_languages`)
 <!-- updated: 2026-07-27_23:05:00 -->

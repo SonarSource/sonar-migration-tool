@@ -12,18 +12,69 @@ import (
 	"time"
 )
 
-// MaxBranchesPerProject is the hard cap on the number of long-lived branches
-// migrated per project (#584) — a safeguard against projects with too many
+// MaxBranchesPerProject is the default cap on the number of long-lived branches
+// migrated per project (#584), overridable with max_number_of_branches (#716)
+// — a safeguard against projects with too many
 // branches (little branch housekeeping, or a branch selection filter that
 // casts too wide a net) making a migrate/transfer run too slow and putting too
-// much API pressure on SonarQube Cloud. Not user-facing by design: a single
-// constant, easy to revisit in one place.
+// much API pressure on SonarQube Cloud. Migration time grows roughly linearly
+// with the number of branches, so raise the limit knowingly.
 //
 // It lives here because extract applies the same cap, with the same selection,
 // to the branches it fetches per-branch data for: fetching files, issues and
 // blame for a branch migrate will drop is pure waste, and on an instance with
 // millions of files it is hours.
 const MaxBranchesPerProject = 10
+
+// DefaultMaxNumberOfBranches is the per-project branch limit when
+// max_number_of_branches is unset or 0 (#716). It is the former hard cap
+// MaxBranchesPerProject, which stays as an alias so existing references keep
+// meaning "the default".
+const DefaultMaxNumberOfBranches = MaxBranchesPerProject
+
+// ResolveMaxNumberOfBranches returns n, or DefaultMaxNumberOfBranches when n
+// is not positive (unset).
+func ResolveMaxNumberOfBranches(n int) int {
+	if n > 0 {
+		return n
+	}
+	return DefaultMaxNumberOfBranches
+}
+
+// ValidateMaxNumberOfBranches rejects a negative max_number_of_branches. 0 is
+// not an error: it means "use the default" (#716).
+func ValidateMaxNumberOfBranches(n int) error {
+	if n < 0 {
+		return fmt.Errorf("max_number_of_branches must be >= 0 (0 = default %d), got %d", DefaultMaxNumberOfBranches, n)
+	}
+	return nil
+}
+
+// ResolveMaxNumberOfBranchesConfig resolves a unified config file's
+// max_number_of_branches like ResolveExcludeBranches: target, else source,
+// else top-level. 0 means unset at every level. Extract and migrate must see
+// the same limit, or extract could skip data for a branch migrate keeps.
+func ResolveMaxNumberOfBranchesConfig(source, target, topLevel int) int {
+	switch {
+	case target != 0:
+		return target
+	case source != 0:
+		return source
+	}
+	return topLevel
+}
+
+// MaxNumberOfBranchesConflict returns an error when a unified config file sets
+// source.max_number_of_branches and target.max_number_of_branches to different
+// non-zero values: extract and migrate have to apply the same limit.
+func MaxNumberOfBranchesConflict(source, target int) error {
+	if source == 0 || target == 0 || source == target {
+		return nil
+	}
+	return fmt.Errorf("source.max_number_of_branches (%d) and target.max_number_of_branches (%d) differ: "+
+		"extract applies migrate's branch limit, so both must be the same; "+
+		"set only one of them, or the top-level max_number_of_branches", source, target)
+}
 
 // releaseBranchPattern identifies long-lived release branches (#584):
 // "Release" or "release" followed by anything, e.g. "release/2.0",
@@ -78,7 +129,7 @@ func ExcludeBranchesByGlob[T any](branches []T, patterns []string, view BranchVi
 	return kept
 }
 
-// CapBranchesBy enforces MaxBranchesPerProject (#584): a hard safeguard on how
+// CapBranchesBy enforces the per-project branch limit (#584, #716): a safeguard on how
 // many long-lived branches one project migrates, regardless of how many survive
 // main-first sorting and glob/regexp/date filtering upstream.
 //
@@ -148,8 +199,8 @@ func ExcludeBranchesConflict(source, target []string) error {
 		return nil
 	}
 	return fmt.Errorf("source.exclude_branches %q and target.exclude_branches %q differ: "+
-		"extract applies migrate's %d-branch cap after the exclusions, so both must exclude the same branches; "+
-		"set only one of them, or the top-level exclude_branches", source, target, MaxBranchesPerProject)
+		"extract applies migrate's per-project branch cap after the exclusions, so both must exclude the same branches; "+
+		"set only one of them, or the top-level exclude_branches", source, target)
 }
 
 // patternSet returns a sorted copy of patterns without repeats.

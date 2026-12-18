@@ -74,11 +74,16 @@ type ExtractConfig struct {
 	// ExcludeBranches holds glob patterns for non-main branches that get no
 	// per-branch data (issues, hotspots, source, SCM, versions, history), the
 	// same patterns migrate's --exclude_branches takes. Extract needs them to
-	// apply migrate's 10-branch cap to the same branches migrate will: a cap
+	// apply migrate's per-project branch cap to the same branches migrate will: a cap
 	// computed before an exclusion could keep a branch migrate then drops, and
 	// drop one it would have kept. The getBranches records themselves stay
 	// complete.
 	ExcludeBranches []string
+	// MaxNumberOfBranches is the per-project branch limit extract applies
+	// before fetching per-branch data (#716): the same value, and the same
+	// selection, as migrate's. 0 resolves to common.DefaultMaxNumberOfBranches;
+	// negative values are rejected by common.ValidateMaxNumberOfBranches.
+	MaxNumberOfBranches int
 	// PortfolioKeyRegexp / PortfolioNameRegexp, when non-empty, limit which
 	// portfolios get extracted: the getPortfolios task writes only matching
 	// portfolios, so getPortfolioDetails and getPortfolioProjects (which
@@ -167,6 +172,8 @@ type Executor struct {
 
 	// ExcludeBranches — see ExtractConfig.
 	ExcludeBranches []string
+	// MaxNumberOfBranches — see ExtractConfig (#716).
+	MaxNumberOfBranches int
 	// branchCapLogged records the projects whose branch-cap INFO line was
 	// already logged, so the per-branch tasks log it once per project.
 	branchCapLogged sync.Map
@@ -424,6 +431,7 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 		GroupNameRegexp:     cfg.GroupNameRegexp,
 		// #665
 		PermissionTemplateRegexp: cfg.PermissionTemplateRegexp,
+		MaxNumberOfBranches:      common.ResolveMaxNumberOfBranches(cfg.MaxNumberOfBranches),
 	}
 	if err := writeMetadataFile(extractDir, meta); err != nil {
 		return nil, err
@@ -473,6 +481,9 @@ func RunExtract(ctx context.Context, cfg ExtractConfig) ([]string, error) {
 	}
 	executor.BranchAnalyzedAfter = branchAnalyzedAfter
 	executor.ExcludeBranches = cfg.ExcludeBranches
+	// Validated by the CLI layer (common.ValidateMaxNumberOfBranches); a
+	// negative value reaching here resolves to the default.
+	executor.MaxNumberOfBranches = cfg.MaxNumberOfBranches
 	executor.PortfolioFilter = portfolioFilter
 
 	// Truncation tracking (#574). The observer is installed on the raw
@@ -813,6 +824,10 @@ type extractMeta struct {
 	GroupNameRegexp string
 	// PermissionTemplateRegexp records the permission template slice (#665).
 	PermissionTemplateRegexp string
+	// MaxNumberOfBranches is the effective per-project branch limit this run
+	// extracted per-branch data for (#716). Migrate reads it back so it never
+	// keeps a branch extract did not extract.
+	MaxNumberOfBranches int
 }
 
 func writeMetadataFile(dir string, m extractMeta) error {
@@ -849,6 +864,9 @@ func writeMetadataFile(dir string, m extractMeta) error {
 	}
 	if m.PermissionTemplateRegexp != "" {
 		meta["permission_template_regexp"] = m.PermissionTemplateRegexp
+	}
+	if m.MaxNumberOfBranches > 0 {
+		meta["max_number_of_branches"] = m.MaxNumberOfBranches
 	}
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {

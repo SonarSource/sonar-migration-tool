@@ -99,6 +99,7 @@ func init() {
 	f.String("objects", "", "Comma-separated list of object categories to migrate: "+strings.Join(common.AllObjects, ", ")+" (aliases: qp, qg, pt, lp). Omit to migrate everything (default). #536")
 	f.Bool(flagForce, false, "Also migrate the objects of the selected --objects categories that the mapping CSVs leave out because nothing uses them, e.g. groups with no permission. Requires --objects; supported: "+strings.Join(migrate.ForceSupportedObjects, ", ")+". Adds objects only: it never overwrites an existing object, grants no permission or membership, and skips an object with no single destination organization. #739")
 	registerProjectKeyFlags(f, "Regexp pattern of source project keys to migrate (only applies when the projects category is selected via --objects). Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"BANKING_.+\" matches every key starting with BANKING_, not just a key containing that substring. A plain key like \"my-project\" matches only itself. #536, #592")
+	f.Int(flagMaxNumberOfBranches, 0, fmt.Sprintf(maxNumberOfBranchesUsage, common.DefaultMaxNumberOfBranches))
 	f.Int(flagMaxIssueComments, 0, fmt.Sprintf("Max most-recent source comments replayed onto each migrated issue/hotspot (default %d, max %d) — reduces SonarQube Cloud API pressure on long comment threads (#571).", migrate.DefaultMaxIssueComments, migrate.MaxAllowedIssueComments))
 	registerPermissionTemplateFlags(f, "Regexp pattern of permission template names to migrate (only applies when the permission_templates category is selected), to migrate templates in slices. Always compiled as a full-match regex implicitly anchored with ^ and $, e.g. \"Team-A.*\" matches every template whose name starts with Team-A. Empty means every extracted template is migrated (default). #665.")
 	f.String(flagBranchAnalyzedAfter, "", "Only select branches analyzed on or after this date (YYYY-MM-DD) during migrate. The project's main branch is always selected, even when it doesn't meet this date. Omit to select all branches (default). #583")
@@ -137,6 +138,7 @@ func buildMigrateConfig(cmd *cobra.Command, args []string) (migrate.MigrateConfi
 	overrideInt(cmd, "project_data_build_concurrency", &cfg.BuildConcurrency)
 	overrideInt(cmd, "timeout", &cfg.Timeout)
 	overrideInt(cmd, flagMaxIssueComments, &cfg.MaxIssueComments)
+	overrideInt(cmd, flagMaxNumberOfBranches, &cfg.MaxNumberOfBranches)
 	if cmd.Flags().Changed("skip_profiles") {
 		cfg.SkipProfilesSet = true
 	}
@@ -207,6 +209,7 @@ func buildMigrateConfig(cmd *cobra.Command, args []string) (migrate.MigrateConfi
 	// One-way as well (#655).
 	applyOneWayBoolFlag(cmd, flagUseSLBForReferenceBranchNewCode, &cfg.UseSLBForReferenceBranchNewCode)
 	applyFlagInt(cmd, flagMaxIssueComments, &cfg.MaxIssueComments)
+	applyFlagInt(cmd, flagMaxNumberOfBranches, &cfg.MaxNumberOfBranches)
 
 	if err := applyObjectsFlag(cmd, &cfg.Objects); err != nil {
 		return cfg, err
@@ -230,6 +233,9 @@ func buildMigrateConfig(cmd *cobra.Command, args []string) (migrate.MigrateConfi
 	// clamping it deep inside the issue/hotspot sync.
 	if err := migrate.ValidateMaxIssueComments(cfg.MaxIssueComments); err != nil {
 		return cfg, fmt.Errorf("--%s: %w", flagMaxIssueComments, err)
+	}
+	if err := migrate.ValidateMaxNumberOfBranches(cfg.MaxNumberOfBranches); err != nil {
+		return cfg, fmt.Errorf("--%s: %w", flagMaxNumberOfBranches, err)
 	}
 	overrideString(cmd, flagBranchAnalyzedAfter, &cfg.BranchAnalyzedAfter)
 	if err := validateBranchAnalyzedAfter(cfg.BranchAnalyzedAfter); err != nil {

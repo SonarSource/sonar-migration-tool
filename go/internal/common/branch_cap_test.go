@@ -142,3 +142,40 @@ func TestExcludeBranchesConflict(t *testing.T) {
 		assert.Contains(t, err.Error(), "target.exclude_branches")
 	}
 }
+
+// #716: the branch limit is configurable; 0 means the default, negatives are
+// rejected, and a config file resolves it target, else source, else top-level.
+func TestResolveAndValidateMaxNumberOfBranches(t *testing.T) {
+	assert.Equal(t, DefaultMaxNumberOfBranches, ResolveMaxNumberOfBranches(0))
+	assert.Equal(t, DefaultMaxNumberOfBranches, ResolveMaxNumberOfBranches(-3))
+	assert.Equal(t, 25, ResolveMaxNumberOfBranches(25))
+	assert.NoError(t, ValidateMaxNumberOfBranches(0))
+	assert.NoError(t, ValidateMaxNumberOfBranches(50))
+	assert.Error(t, ValidateMaxNumberOfBranches(-1))
+}
+
+func TestResolveMaxNumberOfBranchesConfig(t *testing.T) {
+	assert.Equal(t, 3, ResolveMaxNumberOfBranchesConfig(1, 3, 2))
+	assert.Equal(t, 1, ResolveMaxNumberOfBranchesConfig(1, 0, 2))
+	assert.Equal(t, 2, ResolveMaxNumberOfBranchesConfig(0, 0, 2))
+	assert.Equal(t, 0, ResolveMaxNumberOfBranchesConfig(0, 0, 0))
+}
+
+func TestMaxNumberOfBranchesConflict(t *testing.T) {
+	assert.NoError(t, MaxNumberOfBranchesConflict(0, 7))
+	assert.NoError(t, MaxNumberOfBranchesConflict(5, 0))
+	assert.NoError(t, MaxNumberOfBranchesConflict(5, 5))
+	assert.ErrorContains(t, MaxNumberOfBranchesConflict(5, 7), "target.max_number_of_branches")
+}
+
+func TestCapBranchesBy_CustomLimit(t *testing.T) {
+	var names []string
+	for i := 0; i < 30; i++ {
+		names = append(names, fmt.Sprintf("b%02d", i))
+	}
+	view := func(n string) (string, bool, time.Time) { return n, n == "b00", time.Time{} }
+	kept, dropped := CapBranchesBy(names, 25, view)
+	assert.Len(t, kept, 25)
+	assert.Len(t, dropped, 5)
+	assert.Equal(t, "b00", kept[0])
+}

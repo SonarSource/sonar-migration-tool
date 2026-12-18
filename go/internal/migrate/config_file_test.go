@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sonar-solutions/sonar-migration-tool/internal/common"
@@ -1355,5 +1356,60 @@ func TestLoadMigrateConfigFileExcludeBranchesConflict(t *testing.T) {
 	body := `{"source":{"exclude_branches":["a/*"]},"target":{"url":"u","token":"t","exclude_branches":["b/*"]}}`
 	if _, err := LoadMigrateConfigFile(writeConfigFixture(t, body)); err == nil {
 		t.Fatal("want an exclude_branches conflict error, got nil")
+	}
+}
+
+// #716: migrate reads max_number_of_branches with the same rule as extract.
+func TestLoadMigrateConfigFileMaxNumberOfBranches(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       int
+	}{
+		{"flat", `{"url":"u","token":"t","max_number_of_branches":20}`, 20},
+		{"unified top-level", `{"max_number_of_branches":15,"target":{"url":"u","token":"t"}}`, 15},
+		{"unified source only", `{"source":{"max_number_of_branches":30},"target":{"url":"u","token":"t"}}`, 30},
+		{"unified target wins", `{"max_number_of_branches":15,"source":{"url":"s"},"target":{"url":"u","token":"t","max_number_of_branches":40}}`, 40},
+		{"command-sectioned outer", `{"max_number_of_branches":12,"migrate":{"url":"u","token":"t","max_number_of_branches":9}}`, 12},
+		{"command-sectioned nested", `{"migrate":{"url":"u","token":"t","max_number_of_branches":9}}`, 9},
+		{"sonarcloud top-level", `{"max_number_of_branches":12,"sonarcloud":{"url":"u","token":"t"}}`, 12},
+		{"sonarcloud settings", `{"sonarcloud":{"url":"u","token":"t"},"settings":{"max_number_of_branches":8}}`, 8},
+		{"unset", `{"url":"u","token":"t"}`, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := LoadMigrateConfigFile(writeConfigFixture(t, c.body))
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if cfg.MaxNumberOfBranches != c.want {
+				t.Errorf("MaxNumberOfBranches = %d, want %d", cfg.MaxNumberOfBranches, c.want)
+			}
+		})
+	}
+}
+
+func TestLoadMigrateConfigFileMaxNumberOfBranchesConflict(t *testing.T) {
+	body := `{"source":{"max_number_of_branches":5},"target":{"url":"u","token":"t","max_number_of_branches":7}}`
+	if _, err := LoadMigrateConfigFile(writeConfigFixture(t, body)); err == nil || !strings.Contains(err.Error(), "max_number_of_branches") {
+		t.Fatalf("want a max_number_of_branches conflict error, got %v", err)
+	}
+}
+
+// #716: a limit set only in the "extract" section of a command-sectioned
+// config still reaches migrate, so both commands use the same value.
+func TestLoadMigrateConfigFileMaxNumberOfBranchesFromExtractSection(t *testing.T) {
+	cfg, err := LoadMigrateConfigFile(writeConfigFixture(t, `{"extract":{"max_number_of_branches":18},"migrate":{"url":"u","token":"t"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxNumberOfBranches != 18 {
+		t.Errorf("MaxNumberOfBranches = %d, want 18", cfg.MaxNumberOfBranches)
+	}
+	cfg, err = LoadMigrateConfigFile(writeConfigFixture(t, `{"extract":{"max_number_of_branches":18},"migrate":{"url":"u","token":"t","max_number_of_branches":6}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxNumberOfBranches != 6 {
+		t.Errorf("own section must win: got %d, want 6", cfg.MaxNumberOfBranches)
 	}
 }

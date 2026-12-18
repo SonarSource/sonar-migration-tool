@@ -70,6 +70,9 @@ type configFileShape struct {
 	UseSLBForReferenceBranchNewCode *FlexibleBool `json:"use_slb_for_reference_branch_new_code"`
 	// MaxIssueComments — see MigrateConfig.MaxIssueComments (#571).
 	MaxIssueComments int `json:"max_issue_comments"`
+	// MaxNumberOfBranches — see MigrateConfig.MaxNumberOfBranches (#716). In the
+	// unified shape target, else source, else this value wins.
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 	// BranchAnalyzedAfter — see MigrateConfig.BranchAnalyzedAfter (#583).
 	// Applies to shapes that have no source/target split (SonarCloud,
 	// command-sectioned, flat); the unified shape resolves it via
@@ -126,6 +129,12 @@ type configFileShape struct {
 
 	// Shape 2 (command-sectioned).
 	Migrate *configFileShape `json:"migrate"`
+	// Extract is read only for its max_number_of_branches: in a
+	// command-sectioned config it applies to migrate too when the "migrate"
+	// section sets none, so both commands use the same limit (#716).
+	Extract *struct {
+		MaxNumberOfBranches int `json:"max_number_of_branches"`
+	} `json:"extract"`
 
 	// Shape 3 (side-sectioned). sonarqube + extract blocks are ignored —
 	// migrate/reset only consume SonarCloud-side values.
@@ -159,6 +168,9 @@ type unifiedSourceBlock struct {
 	// ExcludeBranches is read by migrate too, so extract and migrate exclude
 	// the same branches. See common.ResolveExcludeBranches.
 	ExcludeBranches []string `json:"exclude_branches"`
+	// MaxNumberOfBranches is read by migrate too, so extract and migrate apply
+	// the same limit. See common.ResolveMaxNumberOfBranchesConfig (#716).
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 }
 
 // unifiedTargetBlock carries the SonarQube Cloud-side credentials for
@@ -194,6 +206,8 @@ type unifiedTargetBlock struct {
 	UseSLBForReferenceBranchNewCode *FlexibleBool `json:"use_slb_for_reference_branch_new_code"`
 	// MaxIssueComments — see configFileShape.MaxIssueComments (#571).
 	MaxIssueComments int `json:"max_issue_comments"`
+	// MaxNumberOfBranches — see configFileShape.MaxNumberOfBranches (#716).
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 	// BranchRegexp — see MigrateConfig.BranchRegexp (#582).
 	BranchRegexp string `json:"branch_regexp"`
 	// PortfolioKeyRegexp / PortfolioNameRegexp — see MigrateConfig (#666).
@@ -244,6 +258,8 @@ type settingsBlock struct {
 	Timeout          int    `json:"timeout"`
 	// MaxIssueComments — see configFileShape.MaxIssueComments (#571).
 	MaxIssueComments int `json:"max_issue_comments"`
+	// MaxNumberOfBranches — see MigrateConfig.MaxNumberOfBranches (#716).
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
 }
 
 func parseConfigFile(path string) (configFileShape, error) {
@@ -297,6 +313,7 @@ func applyTargetBaseFields(cfg *MigrateConfig, target *unifiedTargetBlock) {
 	cfg.ExcludeBranches = target.ExcludeBranches
 	cfg.UnsupportedLanguages = target.UnsupportedLanguages
 	cfg.MaxIssueComments = target.MaxIssueComments
+	cfg.MaxNumberOfBranches = target.MaxNumberOfBranches
 	cfg.BranchRegexp = target.BranchRegexp
 	cfg.GroupNameRegexp = target.GroupNameRegexp
 }
@@ -379,6 +396,18 @@ func (s configFileShape) unifiedExcludeBranches() (source, target []string) {
 	return source, target
 }
 
+// unifiedMaxNumberOfBranches returns the source and target
+// max_number_of_branches of the unified shape, 0 for an absent block.
+func (s configFileShape) unifiedMaxNumberOfBranches() (source, target int) {
+	if s.Source != nil {
+		source = s.Source.MaxNumberOfBranches
+	}
+	if s.Target != nil {
+		target = s.Target.MaxNumberOfBranches
+	}
+	return source, target
+}
+
 // unifiedMigrateConfig builds a MigrateConfig for the #266 unified shape.
 // Migrate pulls from the "target" sub-object; top-level concurrency /
 // timeout / export_directory supply defaults. The "source" block is
@@ -394,6 +423,9 @@ func (s configFileShape) unifiedMigrateConfig() MigrateConfig {
 	// #737 — the same rule extract uses: target, else source, else top-level.
 	src, tgt := s.unifiedExcludeBranches()
 	cfg.ExcludeBranches = common.ResolveExcludeBranches(src, tgt, s.ExcludeBranches)
+	// #716 — same rule for the branch limit.
+	srcMax, tgtMax := s.unifiedMaxNumberOfBranches()
+	cfg.MaxNumberOfBranches = common.ResolveMaxNumberOfBranchesConfig(srcMax, tgtMax, s.MaxNumberOfBranches)
 	// #666 — resolve the pair as a whole so a target-level key does not
 	// conflict with a top-level name (or vice versa).
 	cfg.PortfolioKeyRegexp, cfg.PortfolioNameRegexp = resolvePortfolioRegexpFromTarget(s.Target, s.PortfolioKeyRegexp, s.PortfolioNameRegexp)
@@ -454,6 +486,10 @@ func (s configFileShape) sonarCloudMigrateConfig() MigrateConfig {
 	// #737 — the top-level field, which extract's matching "sonarqube" shape
 	// reads too, so both commands exclude the same branches.
 	cfg.ExcludeBranches = s.ExcludeBranches
+	// The top-level value wins over settings.max_number_of_branches.
+	if s.MaxNumberOfBranches != 0 {
+		cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	}
 	return cfg
 }
 
@@ -490,6 +526,12 @@ func (s configFileShape) commandSectionedMigrateConfig() MigrateConfig {
 	if len(s.ExcludeBranches) > 0 {
 		cfg.ExcludeBranches = s.ExcludeBranches
 	}
+	// #716: and for max_number_of_branches.
+	if s.MaxNumberOfBranches != 0 {
+		cfg.MaxNumberOfBranches = s.MaxNumberOfBranches
+	} else if cfg.MaxNumberOfBranches == 0 && s.Extract != nil {
+		cfg.MaxNumberOfBranches = s.Extract.MaxNumberOfBranches
+	}
 	// #666: the outer portfolio regexp pair wins as a whole when set.
 	applyPortfolioOuterOverride(&cfg, s)
 	if s.GroupNameRegexp != "" {
@@ -510,21 +552,22 @@ func (s configFileShape) commandSectionedMigrateConfig() MigrateConfig {
 // file, the default when none of the other shapes' marker fields are set.
 func (s configFileShape) flatMigrateConfig() MigrateConfig {
 	cfg := MigrateConfig{
-		Token:              s.Token,
-		EnterpriseKey:      s.EnterpriseKey,
-		URL:                s.URL,
-		Edition:            s.Edition,
-		ExportDirectory:    s.ExportDirectory,
-		Concurrency:        s.Concurrency,
-		BuildConcurrency:   s.BuildConcurrency,
-		Timeout:            s.Timeout,
-		MaxIssueComments:   s.MaxIssueComments,
-		RunID:              s.RunID,
-		TargetTask:         s.TargetTask,
-		SkipProfilesSet:    s.SkipProfiles != nil,
-		IncludeProjectData: s.IncludeProjectData,
-		Debug:              s.Debug,
-		ExcludeBranches:    s.ExcludeBranches,
+		Token:               s.Token,
+		EnterpriseKey:       s.EnterpriseKey,
+		URL:                 s.URL,
+		Edition:             s.Edition,
+		ExportDirectory:     s.ExportDirectory,
+		Concurrency:         s.Concurrency,
+		BuildConcurrency:    s.BuildConcurrency,
+		Timeout:             s.Timeout,
+		MaxIssueComments:    s.MaxIssueComments,
+		MaxNumberOfBranches: s.MaxNumberOfBranches,
+		RunID:               s.RunID,
+		TargetTask:          s.TargetTask,
+		SkipProfilesSet:     s.SkipProfiles != nil,
+		IncludeProjectData:  s.IncludeProjectData,
+		Debug:               s.Debug,
+		ExcludeBranches:     s.ExcludeBranches,
 		// #474 — flat shape reads the field directly.
 		UnsupportedLanguages: s.UnsupportedLanguages,
 		BranchRegexp:         s.BranchRegexp,
@@ -577,6 +620,7 @@ func (sc sonarCloudBlock) toMigrateConfig(settings *settingsBlock) MigrateConfig
 		cfg.BuildConcurrency = settings.BuildConcurrency
 		cfg.Timeout = settings.Timeout
 		cfg.MaxIssueComments = settings.MaxIssueComments
+		cfg.MaxNumberOfBranches = settings.MaxNumberOfBranches
 	}
 	return cfg
 }
@@ -650,11 +694,22 @@ func LoadDefaultOrganizationFromConfigFile(path string) (string, error) {
 // MigrateConfig.Objects via common.ParseObjects (#536); an unrecognized
 // value aborts with an error before any API call is made.
 func LoadMigrateConfigFile(path string) (MigrateConfig, error) {
+	return LoadMigrateConfigFileOverridingBranchLimit(path, false)
+}
+
+// LoadMigrateConfigFileOverridingBranchLimit is LoadMigrateConfigFile for a
+// caller whose command line sets --max_number_of_branches: that flag decides
+// the limit, so differing source/target values in the file are not a conflict
+// (#716).
+func LoadMigrateConfigFileOverridingBranchLimit(path string, limitOverridden bool) (MigrateConfig, error) {
 	shape, err := parseConfigFile(path)
 	if err != nil {
 		return MigrateConfig{}, err
 	}
 	if err := common.ExcludeBranchesConflict(shape.unifiedExcludeBranches()); err != nil {
+		return MigrateConfig{}, fmt.Errorf("config file %s: %w", path, err)
+	}
+	if err := common.MaxNumberOfBranchesConflict(shape.unifiedMaxNumberOfBranches()); err != nil && !limitOverridden {
 		return MigrateConfig{}, fmt.Errorf("config file %s: %w", path, err)
 	}
 	cfg := shape.toMigrateConfig()

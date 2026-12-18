@@ -33,7 +33,7 @@ func TestBuildBranchMap(t *testing.T) {
 		json.RawMessage(`{"projectKey":"p3","name":"","type":"LONG"}`),
 	}
 
-	result := buildBranchMap(branches, nil, nil, nil, nil)
+	result := buildBranchMap(branches, nil, nil, nil, nil, 0)
 
 	if len(result["p1"]) != 2 {
 		t.Errorf("p1: expected 2 branches, got %d", len(result["p1"]))
@@ -53,7 +53,7 @@ func TestBuildBranchMap(t *testing.T) {
 }
 
 func TestBuildBranchMapEmpty(t *testing.T) {
-	result := buildBranchMap(nil, nil, nil, nil, nil)
+	result := buildBranchMap(nil, nil, nil, nil, nil, 0)
 	if len(result) != 0 {
 		t.Errorf("expected empty map, got %v", result)
 	}
@@ -64,7 +64,7 @@ func TestBuildBranchMapShortFiltered(t *testing.T) {
 		json.RawMessage(`{"projectKey":"p1","name":"pr-123","type":"short"}`),
 		json.RawMessage(`{"projectKey":"p1","name":"pr-456","type":"SHORT"}`),
 	}
-	result := buildBranchMap(branches, nil, nil, nil, nil)
+	result := buildBranchMap(branches, nil, nil, nil, nil, 0)
 	if len(result["p1"]) != 0 {
 		t.Errorf("expected no branches (all short), got %v", result["p1"])
 	}
@@ -78,7 +78,7 @@ func TestBuildBranchMapNilCutoffIsUnchanged(t *testing.T) {
 		json.RawMessage(`{"projectKey":"p1","name":"main","isMain":true,"analysisDate":"2020-01-01T00:00:00+0000","type":"LONG"}`),
 		json.RawMessage(`{"projectKey":"p1","name":"develop","analysisDate":"2020-01-01T00:00:00+0000","type":"LONG"}`),
 	}
-	result := buildBranchMap(branches, nil, nil, nil, nil)
+	result := buildBranchMap(branches, nil, nil, nil, nil, 0)
 	if len(result["p1"]) != 2 {
 		t.Fatalf("nil cutoff must select every long-lived branch, got %v", result["p1"])
 	}
@@ -94,7 +94,7 @@ func TestBuildBranchMapExcludesOlderNonMainBranches(t *testing.T) {
 	}
 	cutoff := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	result := buildBranchMap(branches, &cutoff, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	result := buildBranchMap(branches, &cutoff, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, 0)
 	got := map[string]bool{}
 	for _, name := range result["p1"] {
 		got[name] = true
@@ -117,7 +117,7 @@ func TestBuildBranchMapForcesMainAndLogsWarning(t *testing.T) {
 	var logBuf strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 
-	result := buildBranchMap(branches, &cutoff, nil, logger, nil)
+	result := buildBranchMap(branches, &cutoff, nil, logger, nil, 0)
 	if len(result["p1"]) != 1 || result["p1"][0] != "main" {
 		t.Fatalf("p1: got %v, want [main] only (force-included)", result["p1"])
 	}
@@ -1450,7 +1450,7 @@ func TestBuildBranchMapAppliesTheMigrateCap(t *testing.T) {
 	for i := 1; i <= 12; i++ {
 		others = append(others, fmt.Sprintf("feature-%02d", i)) // feature-12 is the most recent
 	}
-	got := buildBranchMap(branchRecords("p", "main", others...), nil, nil, nil, nil)["p"]
+	got := buildBranchMap(branchRecords("p", "main", others...), nil, nil, nil, nil, 0)["p"]
 	if len(got) != common.MaxBranchesPerProject {
 		t.Fatalf("kept %d branches %v, want %d", len(got), got, common.MaxBranchesPerProject)
 	}
@@ -1479,8 +1479,8 @@ func TestBuildBranchMapExcludesBeforeCapping(t *testing.T) {
 	}
 	branches := branchRecords("p", "main", others...)
 
-	withoutExclude := buildBranchMap(branches, nil, nil, nil, nil)["p"]
-	withExclude := buildBranchMap(branches, nil, []string{"feature/*"}, nil, nil)["p"]
+	withoutExclude := buildBranchMap(branches, nil, nil, nil, nil, 0)["p"]
+	withExclude := buildBranchMap(branches, nil, []string{"feature/*"}, nil, nil, 0)["p"]
 	if slices.Contains(withoutExclude, "old-a") {
 		t.Fatalf("without an exclusion the older branches lose to the features: %v", withoutExclude)
 	}
@@ -1504,7 +1504,7 @@ func TestBuildBranchMapMatchesMigrateSelection(t *testing.T) {
 	}
 	// topic-01..09 are excluded; of topic-10..16 and the 4 priority/release
 	// branches that leaves 11, so the cap drops the oldest, topic-10.
-	got := buildBranchMap(branchRecords("p", "trunk", others...), nil, []string{"topic-0*"}, nil, nil)["p"]
+	got := buildBranchMap(branchRecords("p", "trunk", others...), nil, []string{"topic-0*"}, nil, nil, 0)["p"]
 	want := []string{"trunk", "develop", "master", "release-9", "topic-16", "topic-15", "topic-14", "topic-13", "topic-12", "topic-11"}
 	slices.Sort(got)
 	slices.Sort(want)
@@ -1527,7 +1527,7 @@ func TestBuildBranchMapLogsCapAndForcedMain(t *testing.T) {
 	// The cutoff sits after main's January analysis: main fails the filter and
 	// is force-included; the 12 features pass and the cap then drops 3.
 	cutoff := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
-	got := buildBranchMap(branchRecords("p", "main", others...), &cutoff, nil, logger, nil)["p"]
+	got := buildBranchMap(branchRecords("p", "main", others...), &cutoff, nil, logger, nil, 0)["p"]
 
 	if len(got) != common.MaxBranchesPerProject || !slices.Contains(got, "main") {
 		t.Fatalf("want %d branches including the forced main, got %v", common.MaxBranchesPerProject, got)
@@ -1545,7 +1545,7 @@ func TestBuildBranchMapLogsCapAndForcedMain(t *testing.T) {
 func TestBuildBranchMapMainListedLast(t *testing.T) {
 	recs := branchRecords("p", "main", "a", "b")
 	recs[0], recs[2] = recs[2], recs[0] // main now last
-	got := buildBranchMap(recs, nil, nil, nil, nil)["p"]
+	got := buildBranchMap(recs, nil, nil, nil, nil, 0)["p"]
 	if len(got) != 3 || got[0] != "main" {
 		t.Errorf("main must be first and all 3 kept, got %v", got)
 	}
@@ -1564,7 +1564,7 @@ func TestBuildBranchMapCapLogOncePerProject(t *testing.T) {
 	recs := branchRecords("p", "main", others...)
 	var logged sync.Map
 	for range 5 {
-		buildBranchMap(recs, nil, nil, logger, &logged)
+		buildBranchMap(recs, nil, nil, logger, &logged, 0)
 	}
 	out := buf.String()
 	if n := strings.Count(out, "branch cap"); n != 1 {
@@ -1572,5 +1572,23 @@ func TestBuildBranchMapCapLogOncePerProject(t *testing.T) {
 	}
 	if !strings.Contains(out, "droppedBranches=") || !strings.Contains(out, "feature-") {
 		t.Errorf("cap line does not name the dropped branches:\n%s", out)
+	}
+}
+
+// #716: buildBranchMap applies the configured limit, not a fixed 10.
+func TestBuildBranchMapHonoursConfiguredLimit(t *testing.T) {
+	var others []string
+	for i := 1; i <= 14; i++ {
+		others = append(others, fmt.Sprintf("feature-%02d", i))
+	}
+	recs := branchRecords("p", "main", others...)
+	if got := buildBranchMap(recs, nil, nil, nil, nil, 4)["p"]; len(got) != 4 || got[0] != "main" {
+		t.Errorf("limit 4: got %v", got)
+	}
+	if got := buildBranchMap(recs, nil, nil, nil, nil, 20)["p"]; len(got) != 15 {
+		t.Errorf("limit 20 keeps every branch: got %d %v", len(got), got)
+	}
+	if got := buildBranchMap(recs, nil, nil, nil, nil, 0)["p"]; len(got) != common.DefaultMaxNumberOfBranches {
+		t.Errorf("limit 0 means the default: got %d", len(got))
 	}
 }

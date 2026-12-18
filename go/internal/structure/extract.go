@@ -15,6 +15,9 @@ import (
 	"github.com/sonar-solutions/sonar-migration-tool/internal/extract"
 )
 
+// extractMetaFile is the metadata file each extract run writes.
+const extractMetaFile = "extract.json"
+
 // ExtractMapping maps each server URL to the ordered (oldest to newest)
 // extract IDs that together form its merged view (#664): the latest full
 // extract plus every partial extract newer than it. When every extract of a
@@ -46,6 +49,31 @@ type extractMeta struct {
 	ProjectKeys     []string `json:"project_keys"`
 	GroupNameRegexp string   `json:"group_name_regexp"`
 	Objects         []string `json:"objects"`
+	// MaxNumberOfBranches is the per-project branch limit the extract applied
+	// (#716). 0 for an extract that did not record one.
+	MaxNumberOfBranches int `json:"max_number_of_branches"`
+}
+
+// RecordedBranchLimit returns the smallest per-project branch limit recorded
+// by the extracts of mapping (#716), or 0 when none recorded one. Extract
+// fetches per-branch data only for the branches within its limit, so migrate
+// must not keep more branches than the most restrictive extract it reads.
+func RecordedBranchLimit(directory string, mapping ExtractMapping) int {
+	limit := 0
+	for _, id := range mapping.AllIDs() {
+		data, err := os.ReadFile(filepath.Join(directory, id, extractMetaFile))
+		if err != nil {
+			continue
+		}
+		var meta extractMeta
+		if json.Unmarshal(data, &meta) != nil || meta.MaxNumberOfBranches <= 0 {
+			continue
+		}
+		if limit == 0 || meta.MaxNumberOfBranches < limit {
+			limit = meta.MaxNumberOfBranches
+		}
+	}
+	return limit
 }
 
 // extractedProjects reports whether the extract covered the projects
@@ -534,7 +562,7 @@ func copyKeys(m map[string]bool) map[string]bool {
 
 func readExtractMeta(directory, id string) extractMeta {
 	var meta extractMeta
-	data, err := os.ReadFile(filepath.Join(directory, id, "extract.json"))
+	data, err := os.ReadFile(filepath.Join(directory, id, extractMetaFile))
 	if err == nil {
 		_ = json.Unmarshal(data, &meta)
 	}

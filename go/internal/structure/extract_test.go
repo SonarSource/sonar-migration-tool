@@ -124,3 +124,25 @@ func TestGetUniqueExtracts_AllFullKeepsLatestOnly(t *testing.T) {
 		t.Errorf("set = %v, want %v", got, want)
 	}
 }
+
+// #716: migrate reads back the branch limit the extracts applied and takes the
+// most restrictive one; an extract that recorded none is ignored.
+func TestRecordedBranchLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeTestJSON(t, filepath.Join(dir, "2026-08-20-1", "extract.json"),
+		map[string]any{"url": testSQURL, "partial": false, "max_number_of_branches": 20})
+	writeTestJSON(t, filepath.Join(dir, "2026-08-20-2", "extract.json"),
+		map[string]any{"url": testSQURL, "partial": true, "max_number_of_branches": 12})
+	writeTestJSON(t, filepath.Join(dir, "2026-08-20-3", "extract.json"),
+		map[string]any{"url": testSQURL, "partial": true})
+	mapping, err := GetUniqueExtracts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := RecordedBranchLimit(dir, mapping); got != 12 {
+		t.Errorf("RecordedBranchLimit = %d, want 12", got)
+	}
+	if got := RecordedBranchLimit(t.TempDir(), mapping); got != 0 {
+		t.Errorf("no extract.json on disk: got %d, want 0", got)
+	}
+}

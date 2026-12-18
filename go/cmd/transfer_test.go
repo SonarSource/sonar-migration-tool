@@ -987,3 +987,19 @@ func TestResolveTransferConfig_InsecureFlag(t *testing.T) {
 		})
 	}
 }
+
+// #716: source and target disagree on max_number_of_branches. That is an error,
+// unless --max_number_of_branches is on the command line and decides the limit.
+func TestLoadTransferFileDefaultsBranchLimitConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg.json")
+	body := `{"source":{"url":"u","token":"t","max_number_of_branches":5},"target":{"url":"u","token":"t","enterprise_key":"e","max_number_of_branches":7}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadTransferFileDefaults(path, false); err == nil || !strings.Contains(err.Error(), "max_number_of_branches") {
+		t.Fatalf("want a conflict error without the flag, got %v", err)
+	}
+	if _, err := loadTransferFileDefaults(path, true); err != nil {
+		t.Fatalf("the flag decides the limit, so no conflict: %v", err)
+	}
+}

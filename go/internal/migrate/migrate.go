@@ -119,14 +119,46 @@ func ValidateMaxIssueComments(n int) error {
 	return nil
 }
 
-// MaxBranchesPerProject is the hard cap on the number of long-lived
-// branches migrated per project (#584) — a safeguard against projects with
-// too many branches (little branch housekeeping, or a branch selection
-// filter that casts too wide a net) making a migrate/transfer run too slow
-// and putting too much API pressure on SonarQube Cloud. Not user-facing by
-// design: a single constant, easy to revisit in one place. Extract applies the
-// same cap, so it does not fetch data for branches migrate would drop.
+// MaxBranchesPerProject is the default cap on the number of long-lived
+// branches migrated per project (#584), used when max_number_of_branches is
+// unset (#716). Extract applies the same limit, so it does not fetch data for
+// branches migrate would drop.
 const MaxBranchesPerProject = common.MaxBranchesPerProject
+
+// ValidateMaxNumberOfBranches rejects a negative --max_number_of_branches.
+// 0 is not an error: it means "use the default" (#716).
+func ValidateMaxNumberOfBranches(n int) error { return common.ValidateMaxNumberOfBranches(n) }
+
+// resolveBranchLimit returns the per-project branch limit migrate applies,
+// given the configured value (0 = unset) and the limit the extract recorded
+// (0 = none recorded, e.g. an extract from before #716). Extract fetches
+// per-branch data only within its limit, so the two must agree (#716):
+//   - nothing recorded: the configured value, or the default;
+//   - configured value unset: the extract's;
+//   - configured value above the extract's: an error, because migrate would
+//     keep branches that have no extracted data (re-extract with the larger
+//     limit, or lower this one);
+//   - configured value below the extract's: honoured, with a warning.
+func resolveBranchLimit(configured, recorded int, logger *slog.Logger) (int, error) {
+	switch {
+	case recorded <= 0:
+		return configured, nil
+	case configured <= 0:
+		if recorded != common.DefaultMaxNumberOfBranches {
+			logger.Info("using the branch limit the extract recorded", "max_number_of_branches", recorded)
+		}
+		return recorded, nil
+	case configured > recorded:
+		return 0, fmt.Errorf("max_number_of_branches is %d but the extract only fetched data for %d branches per project: "+
+			"branches %d to %d would be migrated without issues, hotspots or source. "+
+			"Re-run extract with --max_number_of_branches %d, or migrate with --max_number_of_branches %d (or unset)",
+			configured, recorded, recorded+1, configured, configured, recorded)
+	case configured < recorded:
+		logger.Warn("max_number_of_branches is below the limit the extract used; branches over it are extracted but not migrated",
+			"configured", configured, "extract", recorded)
+	}
+	return configured, nil
+}
 
 // MigrateConfig holds all parameters for a migrate run.
 type MigrateConfig struct {
@@ -300,6 +332,12 @@ type MigrateConfig struct {
 	// are rejected by ValidateMaxIssueComments at the CLI layer.
 	MaxIssueComments int
 
+	// MaxNumberOfBranches caps the long-lived branches migrated per project
+	// (#584, #716). 0 resolves to MaxBranchesPerProject (10); negative values
+	// are rejected by ValidateMaxNumberOfBranches. Extract applies the same
+	// limit (see extract.ExtractConfig.MaxNumberOfBranches).
+	MaxNumberOfBranches int
+
 	// BranchAnalyzedAfter is the raw --branch_analyzed_after value (or the
 	// resolved target.branch_analyzed_after / top-level branch_analyzed_after
 	// from the config file), in YYYY-MM-DD form. "" means unset — every
@@ -371,7 +409,7 @@ type Executor struct {
 	// branches in parallel (#554 follow-up). Without a branch-level bound,
 	// in-flight CE tasks would be the PRODUCT of the two levels — the outer
 	// per-project gate (pollBoundConcurrency, 25 at
-	// --api_max_rate_per_min=1500) times MaxBranchesPerProject (10) = 250,
+	// --api_max_rate_per_min=1500) times the branch limit (default 10) = 250,
 	// roughly ten times the api/ce/task rate budget those 25 were sized to
 	// fit. SlidingWindowLimiter would still enforce the real cap, but only
 	// by queueing the excess inside Wait() — precisely the queue-then-burst
@@ -483,6 +521,10 @@ type Executor struct {
 	// MaxIssueComments — see MigrateConfig.MaxIssueComments (#571).
 	MaxIssueComments int
 
+	// MaxNumberOfBranches — see MigrateConfig.MaxNumberOfBranches (#716).
+	// Read through branchLimit(), which falls back to the default on zero.
+	MaxNumberOfBranches int
+
 	// BranchAnalyzedAfter — see MigrateConfig.BranchAnalyzedAfter (#583).
 	// Nil means no filter: every branch is selected.
 	BranchAnalyzedAfter *time.Time
@@ -508,6 +550,9 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 	// MigrateConfig directly (e.g. the GUI wizard) reach RunMigrate without
 	// going through that check.
 	if err := ValidateMaxIssueComments(cfg.MaxIssueComments); err != nil {
+		return "", err
+	}
+	if err := ValidateMaxNumberOfBranches(cfg.MaxNumberOfBranches); err != nil {
 		return "", err
 	}
 
@@ -665,6 +710,7 @@ func RunMigrate(ctx context.Context, cfg MigrateConfig) (runIDOut string, retErr
 		UnsupportedLanguages:            cfg.UnsupportedLanguages,
 		FastSync:                        cfg.FastSync,
 		MaxIssueComments:                cfg.MaxIssueComments,
+		MaxNumberOfBranches:             mp.BranchLimit,
 		ProjectKeyPattern:               cfg.ProjectKeyPattern,
 		Objects:                         cfg.Objects,
 		ProjectKeyRe:                    projectKeyRe,
@@ -878,6 +924,9 @@ type migratePlan struct {
 	RunDir   string
 	Registry map[string]*TaskDef
 	Plan     [][]string
+	// BranchLimit is the per-project branch limit for the run, agreed with the
+	// extract (see resolveBranchLimit, #716).
+	BranchLimit int
 }
 
 // prepareMigratePlan resolves the extract mapping, creates the run
@@ -887,6 +936,12 @@ func prepareMigratePlan(cfg MigrateConfig, logger *slog.Logger) (*migratePlan, e
 	mapping, err := structure.GetUniqueExtracts(cfg.ExportDirectory)
 	if err != nil {
 		return nil, fmt.Errorf("scanning extracts: %w", err)
+	}
+	// Agreed with the extract before the run directory is created, so a
+	// mismatch leaves nothing behind (#716).
+	branchLimit, err := resolveBranchLimit(cfg.MaxNumberOfBranches, structure.RecordedBranchLimit(cfg.ExportDirectory, mapping), logger)
+	if err != nil {
+		return nil, err
 	}
 
 	edition := common.Edition(cfg.Edition)
@@ -957,12 +1012,13 @@ func prepareMigratePlan(cfg MigrateConfig, logger *slog.Logger) (*migratePlan, e
 	}
 
 	return &migratePlan{
-		Mapping:  mapping,
-		Edition:  edition,
-		RunID:    runID,
-		RunDir:   runDir,
-		Registry: registry,
-		Plan:     plan,
+		BranchLimit: branchLimit,
+		Mapping:     mapping,
+		Edition:     edition,
+		RunID:       runID,
+		RunDir:      runDir,
+		Registry:    registry,
+		Plan:        plan,
 	}, nil
 }
 

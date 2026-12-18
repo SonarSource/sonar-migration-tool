@@ -51,6 +51,7 @@ func CollectSummary(runDir, exportDir string) (*MigrationSummary, error) {
 	syncStatsMap := collectSyncStats(store)
 	branchSourcePurgedMap := collectBranchSourcePurged(store)
 	branchLimitSkippedMap := collectBranchLimitSkips(store)
+	branchLimit := collectBranchLimit(store)
 	branchNoDataMap := collectBranchNoData(store)
 	// #696 — branches whose new code is a specific analysis (not supported on
 	// SonarQube Cloud): the project is Near Full Migration at best.
@@ -112,9 +113,9 @@ func CollectSummary(runDir, exportDir string) (*MigrationSummary, error) {
 			// cap in each affected project's Details column. Applied to
 			// all routed buckets; the outcome itself is unchanged (the
 			// branches within the cap still migrate normally).
-			attachBranchLimitSkips(section.Succeeded, branchLimitSkippedMap)
-			attachBranchLimitSkips(section.NearPerfect, branchLimitSkippedMap)
-			attachBranchLimitSkips(section.Partial, branchLimitSkippedMap)
+			attachBranchLimitSkips(section.Succeeded, branchLimitSkippedMap, branchLimit)
+			attachBranchLimitSkips(section.NearPerfect, branchLimitSkippedMap, branchLimit)
+			attachBranchLimitSkips(section.Partial, branchLimitSkippedMap, branchLimit)
 			// #565 — name the branches not migrated because their data was
 			// purged on the source. The project's bucket was already
 			// settled by applyProjectFailures (Near Full Migration at best).
@@ -1148,6 +1149,7 @@ func collectProjectData(store *common.DataStore) map[string]projectDataOutcome {
 	if len(items) == 0 {
 		return nil
 	}
+	limit := collectBranchLimit(store)
 	type acc struct {
 		states  map[string][]string // state → branch detail (for the reason)
 		errs    map[string]string   // state → first non-empty error
@@ -1212,8 +1214,8 @@ func collectProjectData(store *common.DataStore) map[string]projectDataOutcome {
 			result[key] = projectDataOutcome{
 				State: "skipped",
 				Reason: "Every branch was dropped by the per-project branch limit, no project data migrated — " +
-					"this project has more long-lived branches than the migration's hard limit of " +
-					strconv.Itoa(migrate.MaxBranchesPerProject),
+					"this project has more long-lived branches than the migration's limit" +
+					describeBranchLimit(limit) + " (raise it with max_number_of_branches)",
 			}
 		// Only branches whose data was purged (#565), none migrated: no data
 		// reached the target for the project.
@@ -1731,8 +1733,47 @@ func collectBranchLimitSkips(store *common.DataStore) map[string][]string {
 // migration's hard cap, naming the branches that were not migrated
 // (issue #584). The project's outcome is unchanged — the branches within
 // the cap still migrate normally.
-func attachBranchLimitSkips(projects []EntityItem, droppedMap map[string][]string) {
+//
+// limit, when positive, is the limit that applied (#716); it is carried as a
+// "limit=N;" prefix of the payload so the renderer can state it.
+func attachBranchLimitSkips(projects []EntityItem, droppedMap map[string][]string, limit int) {
+	if limit > 0 {
+		prefixed := make(map[string][]string, len(droppedMap))
+		for k, v := range droppedMap {
+			if len(v) > 0 {
+				v = append([]string{branchLimitPayloadPrefix + strconv.Itoa(limit) + ";" + v[0]}, v[1:]...)
+			}
+			prefixed[k] = v
+		}
+		droppedMap = prefixed
+	}
 	attachBranchMarker(projects, droppedMap, "branchLimit")
+}
+
+// branchLimitPayloadPrefix starts a |branchLimit: payload that carries the
+// limit: "limit=15;branchA,branchB".
+const branchLimitPayloadPrefix = "limit="
+
+// describeBranchLimit renders " of N" for a known limit, "" otherwise.
+func describeBranchLimit(limit int) string {
+	if limit > 0 {
+		return " of " + strconv.Itoa(limit)
+	}
+	return ""
+}
+
+// collectBranchLimit returns the per-project branch limit recorded with the
+// branches the cap dropped, 0 when none recorded one (a run from before #716).
+// It is a run-wide setting, so any one record gives it.
+func collectBranchLimit(store *common.DataStore) int {
+	for _, item := range readProjectDataRows(store) {
+		if jsonBool(item, "branch_limit_exceeded") {
+			if n := jsonInt(item, "branch_limit"); n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 // collectNCDFallback reads the setNewCodePeriods JSONL and returns a

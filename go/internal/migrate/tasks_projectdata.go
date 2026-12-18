@@ -161,9 +161,9 @@ func resolveProjectBranches(e *Executor, w *common.ChunkWriter, cloudKey, server
 	}
 
 	var dropped []branchInfo
-	sqBranches, dropped = capBranches(sqBranches, MaxBranchesPerProject)
+	sqBranches, dropped = capBranches(sqBranches, e.branchLimit())
 	for _, d := range dropped {
-		recordBranchLimitSkip(w, cloudKey, d.Name)
+		recordBranchLimitSkip(w, cloudKey, d.Name, e.branchLimit())
 	}
 	if e.UseSLBForReferenceBranchNewCode {
 		// #655 — decided on the final branch list, after every filter and cap.
@@ -1280,7 +1280,13 @@ func matchesAnyGlob(name string, patterns []string) bool {
 // isPriorityBranchName — see common.IsPriorityBranchName.
 func isPriorityBranchName(name string) bool { return common.IsPriorityBranchName(name) }
 
-// capBranches enforces MaxBranchesPerProject (#584): a hard safeguard on
+// branchLimit is the per-project branch cap in force for this run: the
+// configured max_number_of_branches (#716), or the default when unset.
+func (e *Executor) branchLimit() int {
+	return common.ResolveMaxNumberOfBranches(e.MaxNumberOfBranches)
+}
+
+// capBranches enforces the per-project branch limit (#584, #716): a safeguard on
 // how many long-lived branches one project migrates, regardless of how
 // many survive main-first sorting and glob/regexp/date filtering upstream.
 //
@@ -1302,12 +1308,16 @@ func capBranches(branches []branchInfo, maxBranches int) (kept, dropped []branch
 // (go/internal/report/summary/collect.go): trimming a long tail of
 // branches must not make an otherwise fully-successful project report as
 // Skipped or Failed.
-func recordBranchLimitSkip(w *common.ChunkWriter, cloudKey, branchName string) {
+//
+// limit is the per-project limit that dropped the branch (#716); the report
+// states it so a reader does not have to work out what was configured.
+func recordBranchLimitSkip(w *common.ChunkWriter, cloudKey, branchName string, limit int) {
 	record, _ := json.Marshal(map[string]any{
 		"cloud_project_key":     cloudKey,
 		"branch":                branchName,
 		"status":                BranchStatusCapped,
 		"branch_limit_exceeded": true,
+		"branch_limit":          limit,
 	})
 	w.WriteOne(record) //nolint:errcheck
 }
