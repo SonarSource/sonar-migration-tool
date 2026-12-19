@@ -120,3 +120,31 @@ func TestConfirmResetOrgsNamesTheRealNarrowingFlag(t *testing.T) {
 		t.Errorf("error names the non-existent --reset_organization flag: %q", err.Error())
 	}
 }
+
+// Issue #706: organizations.csv is regenerated (and its mapping rewritten)
+// by every sync-issues run, so after looping over several organizations it
+// names only the last one. reset must still offer every organization an
+// earlier migrate run created projects in, recorded in that run's
+// createProjects output.
+func TestLoadResetTargetOrgsIncludesPreviouslyMigratedOrgs(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "organizations.csv",
+		"sonarqube_org_key,sonarcloud_org_key\nhttps://sq.example.invalid,last-synced-org\n")
+	writeFile(t, dir, structure.ProjectsCSVFileName,
+		"key,sonarcloud_org_key,server_url,sonarqube_org_key,alm,is_cloud_binding\n"+
+			"p1,,https://sq.example.invalid,https://sq.example.invalid,,false\n")
+	seedResetMigrateRun(t, dir, "run-01", []map[string]any{
+		{"cloud_project_key": "a1", "sonarcloud_org_key": "org-a"},
+		{"cloud_project_key": "b1", "sonarcloud_org_key": "org-b"},
+		{"cloud_project_key": "l1", "sonarcloud_org_key": "last-synced-org"},
+		{"cloud_project_key": "s1", "sonarcloud_org_key": "SKIPPED"},
+	})
+
+	got, err := loadResetTargetOrgs(dir)
+	if err != nil {
+		t.Fatalf("loadResetTargetOrgs: %v", err)
+	}
+	if want := "last-synced-org,org-a,org-b"; strings.Join(got, ",") != want {
+		t.Errorf("loadResetTargetOrgs = %v, want [%s]", got, want)
+	}
+}
